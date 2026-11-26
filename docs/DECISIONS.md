@@ -2,6 +2,38 @@
 
 Short records of decisions that shape the system. Newest first.
 
+### D-028 · 2026-11-26 · The 65 originals come installed and ready; "learning" is a measured record
+Owner's request: the 65 original agents should come "pre-installed", ready to start working, learning and developing.
+* **Every start migrates the database itself** (`db.migrate_to_head`, called by the app lifespan and `python -m app.cli`):
+  no manual `alembic upgrade head` any more, whatever starts the app (`make dev`, `scripts/dev.sh`, Docker, Render, the
+  e2e stack, a plain uvicorn). Empty → upgrade; at head → nothing; older revision → upgrade. A database damaged by the
+  former create_all start (later tables made early, columns missing) is repaired only when those early tables are empty;
+  if any hold rows the start stops, names them and changes nothing. Tables without a revision are stamped when complete,
+  otherwise the start stops. PostgreSQL takes an advisory lock so two workers never migrate at once. `init_db`
+  (create_all) remains only for the test fixtures and the demo reset.
+* **An install record per original**, written by the seed on every start and stored only when a result changes: eight
+  checks (identity, department, reporting line to G-SUS, registered in the orchestrator, has work it can do, catalogue
+  entry, limits, status). "Run test" on an original now runs these checks — it used to run a creator check that always
+  failed for code agents.
+* **Abilities**: the 48 task types routed to 29 code agents are documented in `personnel/abilities_data.py` (a test keeps
+  it identical to the orchestrator's routes) and can be started from the profile by an admin or operator. They go through
+  `orchestrator.submit` like any task: budgets, kill switch, dedupe, the agent's own checks and approval requests, audit.
+  The same request that is still running or succeeded within the dedupe window is shown instead of being repeated (its
+  side effects — a store draft, an approval request, model spend — happen once); **Run again** starts a new one on
+  purpose and the audit records it.
+  Abilities that start elsewhere (e.g. evaluating an experiment) link there. The 36 persona specialists have no task
+  types; their profile says where they take part (creative council, panel, structured discussion, field brand factory).
+* **Learning is shown as it is**: no agent changes its behaviour from experience. The profile shows a *track record* from
+  stored tasks only — weekly succeeded / failed / blocked, success rate = succeeded ÷ (succeeded + failed), duration,
+  retries, tokens, cost. A skill shows as *practised* after ≥ 10 finished runs on ≥ 2 days with ≥ 2 distinct inputs; that
+  never rewrites the skill. Skill basis is always *assigned* when set by a person or a model (*tested* / *measured* are
+  refused). Self-evaluation proposes changes only from ≥ 5 finished tasks in 30 days, blocked excluded.
+* **Numbers corrected**: blocked tasks no longer count as failures in success rates; tasks interrupted by a restart count
+  as failed; achievements say "tasks" (they count tasks, not missions).
+* **Demonkoncernen HQ** keeps its 8 divisions as an overview, but each division's members are now the agents of its
+  functional departments (all 15 mapped, each once), so HQ and Personnel list the same people. Archivum counts were
+  removed from the Archive card (D-027).
+
 ### D-027 · 2026-11-07 · Archivum removed from the app; the 65 originals are guaranteed on every start
 Owner's decisions.
 * Archivum (canon works, timeline, contradiction checks) "doesn't fit": its page, menu entry and links are removed, and

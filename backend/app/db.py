@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import functools
+import logging
 from collections.abc import Iterator
+from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, func, inspect, select, table, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -50,9 +53,98 @@ def configure(url: str) -> None:
 
 
 def init_db() -> None:
+    """create_all: test fixtures and the demo reset only. Real starts use migrate_to_head()."""
     from . import models  # noqa: F401
 
     Base.metadata.create_all(engine)
+
+
+# ------------------------------------------------------------------------------------------ schema on start
+log = logging.getLogger(__name__)
+_MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
+_PG_LOCK = 7713001  # one migrator at a time when several servers start together (PostgreSQL)
+
+
+class SchemaError(RuntimeError):
+    """The database cannot be brought to the current schema safely; nothing was changed."""
+
+
+def _alembic_config(conn=None):
+    from alembic.config import Config
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(_MIGRATIONS))
+    if conn is not None:
+        cfg.attributes["connection"] = conn  # migrations/env.py uses the app's own connection (tests rebind the engine)
+    return cfg
+
+
+@functools.lru_cache(maxsize=1)
+def head_revision() -> str:
+    from alembic.script import ScriptDirectory
+
+    return ScriptDirectory.from_config(_alembic_config()).get_current_head()
+
+
+def _tables_at(revision: str) -> set[str]:
+    """The tables the migrations have created by `revision` (computed on a throw-away in-memory database)."""
+    from alembic import command
+
+    scratch = create_engine("sqlite://")
+    with scratch.begin() as c:
+        command.upgrade(_alembic_config(c), revision)
+        return set(inspect(c).get_table_names()) - {"alembic_version"}
+
+
+def migrate_to_head() -> str:
+    """Bring ANY database to the current schema before the app seeds and serves it — on every start, whatever started
+    the app (scripts/dev.sh, make, Docker, Render, a plain uvicorn, the CLI). Returns what it did.
+
+    * at head                          → nothing (a cached check, about a millisecond)
+    * empty                            → full upgrade
+    * at an older revision             → upgrade; tables an older create_all start made too early are dropped first,
+                                         but only when they are EMPTY — a table holding rows stops the start instead
+    * tables but no revision (create_all) → stamped at head when every table and column is present; otherwise stop
+    Never guesses: anything it cannot do safely raises SchemaError and leaves the data as it was."""
+    from alembic import command
+    from alembic.runtime.migration import MigrationContext
+
+    from . import models  # noqa: F401
+
+    head = head_revision()
+    with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(text(f"SELECT pg_advisory_xact_lock({_PG_LOCK})"))
+        current = MigrationContext.configure(conn).get_current_revision()
+        if current == head:
+            return "current"
+        insp = inspect(conn)
+        tables = set(insp.get_table_names()) - {"alembic_version"}
+        cfg = _alembic_config(conn)
+        if current is None and tables:
+            missing = [f"{t.name}.{c.name}" for t in Base.metadata.sorted_tables
+                       for c in t.columns if t.name not in tables or c.name not in {x["name"] for x in insp.get_columns(t.name)}]
+            if missing:
+                raise SchemaError(f"the database has tables but no migration revision, and lacks {', '.join(missing[:6])}"
+                                  f"{' …' if len(missing) > 6 else ''}. Nothing was changed: restore a backup "
+                                  "(scripts/restore.sh) or stamp the right revision with `alembic stamp <rev>`.")
+            command.stamp(cfg, "head")
+            log.info("schema: complete schema without a revision — stamped %s", head)
+            return "stamped"
+        if current is not None:
+            early = tables - _tables_at(current)  # made by an old create_all start on a database at an older revision
+            holding = sorted(t for t in early if conn.scalar(select(func.count()).select_from(table(t))))
+            if holding:
+                raise SchemaError(f"tables {holding} exist ahead of revision {current} and hold rows. Nothing was changed: "
+                                  "restore a backup (scripts/restore.sh) or migrate by hand.")
+            for t in reversed(Base.metadata.sorted_tables):  # children before parents (PostgreSQL foreign keys)
+                if t.name in early:
+                    t.drop(conn)
+            if early:
+                log.warning("schema: dropped %d empty table(s) created ahead of revision %s", len(early), current)
+        command.upgrade(cfg, "head")
+        log.info("schema: upgraded %s → %s", current or "empty", head)
+        return "upgraded"
 
 
 def get_db() -> Iterator[Session]:

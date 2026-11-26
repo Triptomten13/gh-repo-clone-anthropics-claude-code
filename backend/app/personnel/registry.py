@@ -10,7 +10,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import (Agent, AgentRelationship, AgentVersion, Department, LLMCall, Species, Specialization, Task, ToolGrant)
@@ -125,6 +125,18 @@ def seed(db: Session) -> dict[str, int]:
             a.created_at = a.created_at or _now()
             a.updated_at = _now()
             n["identities"] += 1
+    # every original carries an install record: readiness checks run on each start, stored only when they change
+    for a in db.scalars(select(Agent).where(Agent.id.in_(list(P.IDENTITIES)))):
+        ob = dict(a.onboarding or {})
+        old = ob.get("install") or {}
+        new = install_record(db, a, species, depts)
+        same = (old.get("ready"), old.get("active"), (old.get("tests") or {}).get("results")) == \
+            (new["ready"], new["active"], new["tests"]["results"])
+        if not same:
+            new["installed_at"] = old.get("installed_at") or new["checked_at"]
+            ob["install"] = new
+            a.onboarding = ob
+            n["installed"] = n.get("installed", 0) + 1
     # originals seeded before skills existed, never edited since: fill their assigned (Unverified) skills
     comp = {sp.key: sp.competencies or [] for sp in db.scalars(select(Specialization))}
     for a in db.scalars(select(Agent).where(Agent.source == "CODE", Agent.version == 1)):
@@ -143,6 +155,201 @@ def seed(db: Session) -> dict[str, int]:
 
 _DEFAULT_LIMITS = ("Grant itself permissions or tool access", "Act outside the scope G-SUS delegates",
                    "Override the human owner, governance, budgets, approvals or the kill switch")
+
+
+# ------------------------------------------------------------------------------------------------- ready to work
+def _orchestrator():
+    from ..agents.orchestrator import orchestrator
+
+    return orchestrator
+
+
+def readiness_checks(db: Session, a: Agent, species: set[str] | None = None, depts: set[str] | None = None) -> list[dict[str, Any]]:
+    """Installation checks for one of the 65 originals: is it complete, registered and able to start work?
+    (Behavioural checks are for created agents: an original's behaviour is code, verified by the automated tests.)"""
+    from .abilities_data import ABILITIES
+
+    species = species if species is not None else set(db.scalars(select(Species.key)))
+    depts = depts if depts is not None else set(db.scalars(select(Department.key)))
+    orch = _orchestrator()
+    routed = sorted(t for t, owner in orch.routes.items() if owner == a.id)
+    part = participation(a.id)
+    seats = part["seats"]
+    chain = [c["id"] for c in chain_of_command(db, a)]
+    limits = (a.mission or {}).get("not_to_do") or []
+    rows = [
+        ("i_identity", "Identity complete (name, race, specialization)", bool(a.persona_name and a.species_key in species
+                                                                              and a.specializations),
+         f"{a.persona_name} · {a.species_key} · {', '.join(a.specializations or [])}"),
+        ("i_department", "Placed in a department", a.department_key in depts, a.department_key or "none"),
+        ("i_report", "Reports to G-SUS", a.id == "gsus" or "gsus" in chain, " → ".join(chain) or "top of the chain"),
+        ("i_registered", "Registered with the orchestrator", a.id in orch.agents, "registered" if a.id in orch.agents else "missing"),
+        ("i_work", "Has work it can do", bool(routed or part["personas"] or a.id == "gsus"),
+         (f"{len(routed)} task type(s)" if routed else "") + (" · " if routed and seats else "")
+         + (f"{len(seats)} default seat(s)" if seats else "") or ("plans and delegates in the G-sus Chamber" if a.id == "gsus"
+                                                                   else "takes part when named in a session")),
+        ("i_catalogue", "Abilities documented", not routed or set(routed) <= {x["task_type"] for x in ABILITIES.get(a.id, [])},
+         f"{len(ABILITIES.get(a.id, []))} documented"),
+        ("i_limits", "Limits recorded", all(x in limits for x in _DEFAULT_LIMITS), f"{len(limits)} limit(s)"),
+        ("i_status", "Active", a.lifecycle in ("ACTIVE",) and a.status == "active",
+         f"{a.lifecycle} / {a.status}" + (" — paused by a person" if a.lifecycle in ("PAUSED", "DISABLED") else "")),
+    ]
+    return [{"id": i, "name": n, "kind": "install", "status": "pass" if ok else "fail", "detail": d} for i, n, ok, d in rows]
+
+
+def install_record(db: Session, a: Agent, species: set[str] | None = None, depts: set[str] | None = None) -> dict[str, Any]:
+    checks = readiness_checks(db, a, species, depts)
+    passed = sum(c["status"] == "pass" for c in checks)
+    # a person's pause is a decision, not a fault: "ready" means installed correctly; "active" says whether it works now
+    ready = all(c["status"] == "pass" for c in checks if c["id"] != "i_status")
+    return {"ready": ready, "active": a.lifecycle == "ACTIVE" and a.status == "active", "checked_at": _now().isoformat(),
+            "tests": {"total": len(checks), "passed": passed, "failed": len(checks) - passed, "skipped": 0, "results": checks,
+                      "model": "", "ran_at": _now().isoformat(), "basis": "installation check (not verified function, not measured "
+                      "performance)", "note": "Run on every start. An original's behaviour is code, covered by the automated tests."}}
+
+
+def _onboarding_now(db: Session, a: Agent) -> dict[str, Any]:
+    """The stored onboarding, with an original's install checks re-run now: a pause or edit since the last start shows
+    immediately instead of the start-time snapshot (installed_at is kept from the record)."""
+    ob = dict(a.onboarding or {})
+    if is_original(a.id):
+        live = install_record(db, a)
+        live["installed_at"] = (ob.get("install") or {}).get("installed_at") or live["checked_at"]
+        ob["install"] = live
+    return ob
+
+
+_SESSIONS = {  # how a person starts each kind of session the persona specialists sit in
+    "council": ("Creative council", "/chamber", "Ask G-SUS “Convene a council on <product>”"),
+    "panel": ("Review panel (and judging competitions)", "/flare/brands", "Brand Laboratory → Review panel"),
+    "competition": ("Creative competition", "/flare/brands", "Brand Laboratory → Creative competition (5 creatives)"),
+    "discussion": ("Structured discussion", "/flare/brands", "Brand Laboratory → Agent discussion"),
+    "field": ("Field brand factory", "/field", "Field Operations → Run brand factory"),
+}
+
+
+def participation(agent_id: str) -> dict[str, Any]:
+    """Where an agent takes part through its personality (council, panel, competition, discussion seats)."""
+    from ..flare import personas
+
+    mine = {p["id"] for p in personas.SEED if p.get("agent_id") == agent_id}
+    member = {"council": personas.DEFAULT_COUNCIL, "panel": personas.DEFAULT_PANEL, "competition": personas.DEFAULT_COMPETITORS,
+              "discussion": [pid for pid, _ in personas.DISCUSSION_SEATS], "field": personas.FIELD_COMPETITORS}
+    seats = [{"session": _SESSIONS[k][0], "href": _SESSIONS[k][1], "how": _SESSIONS[k][2]} for k, ids in member.items() if mine & set(ids)]
+    if agent_id == "gsus":
+        text = "Plans and delegates every objective you give in the G-sus Chamber, then checks the results before answering."
+    elif seats:
+        text = "Sits by default in the sessions below, judging and arguing through its personality."
+    elif mine:
+        text = "Joins a panel, council or competition when it is named as a member (Agent Registry → Dispatch a task)."
+    else:
+        text = ""
+    return {"personas": sorted(mine), "seats": seats, "text": text}
+
+
+def abilities_view(db: Session, a: Agent) -> list[dict[str, Any]]:
+    """The agent's documented abilities with how often each has actually run (from the tasks table)."""
+    from .abilities_data import ABILITIES
+
+    rows = ABILITIES.get(a.id, [])
+    if a.custom:
+        from .runtime import task_type
+
+        rows = [{"task_type": task_type(a.id), "label": "Free-text mission", "does": "Works on any objective within its mission "
+                 "and reports facts and assumptions apart.", "run": {"kind": "mission"}, "without_model": "blocked",
+                 "needs_network": False, "side_effects": "read-only unless it is granted tools"}]
+    if not rows:
+        return []
+    stats = {t: (n, ok, last) for t, n, ok, last in db.execute(
+        select(Task.type, func.count(Task.id), func.sum(case((Task.status == "succeeded", 1), else_=0)), func.max(Task.created_at))
+        .where(Task.agent_id == a.id).group_by(Task.type)).all()}
+    out = []
+    for r in rows:
+        n, ok, last = stats.get(r["task_type"], (0, 0, None))
+        out.append(r | {"runs": n, "succeeded": int(ok or 0), "last_run": _aware(last)})
+    return out
+
+
+# Which competency a task type actually exercises (names as in the specialization catalogue). A skill is shown as
+# "practised" only with real volume behind it; it is never turned into "measured" or "Expert" by this.
+TASK_COMPETENCY: dict[str, list[str]] = {
+    "cfo.economics": ["Unit economics", "Pricing"], "finance.capital_allocation": ["Budgeting"],
+    "risk.assess": ["Risk assessment", "Regulation"], "supplier.evaluate": ["Due diligence", "Sourcing"],
+    "trend.analyze": ["Trend analysis"], "research.collect": ["Market research"], "brand.generate": ["Branding", "Naming"],
+    "content.generate": ["Writing"], "ads.plan": ["Campaign planning", "Media metrics"],
+    "store.draft_listing": ["Catalogue management", "E-commerce"], "experiment.evaluate": ["Statistics", "Experimental design"],
+    "perf.analyze": ["Telemetry", "Root-cause analysis"], "decision.review": ["Critical thinking", "Evidence assessment", "Bias detection"],
+    "model.discover": ["Model metadata analysis", "Licence screening", "Hardware fit"],
+    "model.championship": ["Benchmark design", "Reproducibility"], "creative.tournament": ["Critique", "Synthesis"],
+    "flare.directions": ["Ideation"], "flare.mutate": ["Ideation"], "flare.sideways": ["Ideation"],
+    "ceo.evaluate_product": ["Decision-making", "Portfolio management"], "ceo.weekly_review": ["Portfolio management", "Prioritisation"],
+    "ceo.evaluate_pipeline": ["Prioritisation"],
+}
+PRACTISED_MIN_RUNS, PRACTISED_MIN_DAYS = 10, 2
+
+
+def track_record(db: Session, a: Agent, weeks: int = 12) -> dict[str, Any]:
+    """Measured work over time, from stored tasks only (never seeded, never estimated). Blocked is kept apart."""
+    since = _now() - timedelta(weeks=weeks)
+    tasks = list(db.execute(select(Task.type, Task.status, Task.attempts, Task.started_at, Task.finished_at, Task.created_at,
+                                   Task.tokens_used, Task.cost_usd, Task.error, Task.dedupe_key)
+                            .where(Task.agent_id == a.id, Task.created_at >= since).order_by(Task.created_at)).all())
+    by_week: dict[str, dict[str, int]] = {}
+    by_type: dict[str, dict[str, Any]] = {}
+    durations, retries, tokens, cost, errors = [], 0, 0, 0.0, []
+    for t in tasks:
+        created = _aware(t.created_at)
+        y, w, _ = created.isocalendar()
+        bucket = by_week.setdefault(f"{y}-W{w:02d}", {"succeeded": 0, "failed": 0, "blocked": 0, "other": 0})
+        key = t.status if t.status in ("succeeded", "failed", "blocked") else "other"
+        bucket[key] += 1
+        bt = by_type.setdefault(t.type, {"type": t.type, "runs": 0, "succeeded": 0, "failed": 0, "blocked": 0, "last": None, "days": set(),
+                                         "keys": set()})
+        bt["runs"] += 1
+        if key != "other":
+            bt[key] += 1
+        bt["last"] = created
+        if key in ("succeeded", "failed"):
+            bt["days"].add(created.date())
+            bt["keys"].add(t.dedupe_key)
+        if t.started_at and t.finished_at:
+            durations.append((_aware(t.finished_at) - _aware(t.started_at)).total_seconds())
+        retries += (t.attempts or 0) > 1
+        tokens += t.tokens_used or 0
+        cost += t.cost_usd or 0.0
+        if key == "failed" and t.error:
+            errors.append({"type": t.type, "at": created, "error": (t.error or "").splitlines()[0][:200]})
+    succeeded = sum(b["succeeded"] for b in by_week.values())
+    failed = sum(b["failed"] for b in by_week.values())
+    durations.sort()
+    practised = []
+    skills = {k.get("name", "").lower(): k.get("name", "") for k in a.skills or []}
+    for t, bt in by_type.items():
+        enough = bt["succeeded"] + bt["failed"] >= PRACTISED_MIN_RUNS and len(bt["days"]) >= PRACTISED_MIN_DAYS and len(bt["keys"]) >= 2
+        for comp in TASK_COMPETENCY.get(t, []):
+            if enough and comp.lower() in skills:
+                practised.append({"skill": skills[comp.lower()], "task_type": t, "runs": bt["succeeded"] + bt["failed"],
+                                  "succeeded": bt["succeeded"], "days": len(bt["days"])})
+    week_keys = []
+    cur = since
+    while cur <= _now():
+        y, w, _ = cur.isocalendar()
+        k = f"{y}-W{w:02d}"
+        if k not in week_keys:
+            week_keys.append(k)
+        cur += timedelta(days=7)
+    return {"as_of": _now(), "weeks": [{"week": k, **by_week.get(k, {"succeeded": 0, "failed": 0, "blocked": 0, "other": 0})}
+                                        for k in week_keys],
+            "totals": {"tasks": len(tasks), "succeeded": succeeded, "failed": failed,
+                       "blocked": sum(b["blocked"] for b in by_week.values()),
+                       "success_rate": round(succeeded / (succeeded + failed), 3) if succeeded + failed else None,
+                       "median_seconds": durations[len(durations) // 2] if durations else None,
+                       "retry_share": round(retries / len(tasks), 3) if tasks else None, "tokens": tokens, "cost_usd": round(cost, 4)},
+            "by_type": [{k: v for k, v in bt.items() if k not in ("days", "keys")} for bt in by_type.values()],
+            "recent_errors": errors[-3:][::-1], "practised": practised,
+            "note": f"Last {weeks} weeks, from stored tasks only. Agents do not change their own behaviour from experience: this "
+                    "is their measured record. A skill shows as practised after "
+                    f"{PRACTISED_MIN_RUNS}+ finished runs on {PRACTISED_MIN_DAYS}+ days; it never becomes verified by volume alone."}
 
 
 # ------------------------------------------------------------------------------------------------- lookups
@@ -188,14 +395,19 @@ def achievements(a: Agent, onboarding: dict[str, Any] | None = None) -> list[str
     """Computed from recorded outcomes only — nothing is awarded that the logs do not show."""
     out = []
     ok = a.tasks_succeeded or 0
-    for n, label in ((1, "First mission completed"), (10, "10 missions completed"), (100, "100 missions completed")):
+    # "tasks", not "missions": the counters also count sub-steps such as a seat in a council
+    for n, label in ((1, "First task completed"), (10, "10 tasks completed"), (100, "100 tasks completed")):
         if ok >= n:
             out.append(label)
     if ok >= 10 and not (a.tasks_failed or 0):
-        out.append("No failed missions (10+)")
+        out.append("No failed tasks (10+)")
     tests = (onboarding or {}).get("tests") or {}
-    if tests and tests.get("passed") and tests.get("passed") == tests.get("total"):
+    capability = not str(tests.get("basis", "")).startswith("installation check")   # "Run test" on an original checks the install
+    if capability and tests.get("passed") and tests.get("passed") == tests.get("total"):
         out.append("Onboarding capability checks passed")
+    install = (onboarding or {}).get("install") or {}
+    if install.get("ready"):
+        out.append("Installed and ready")
     return out
 
 
@@ -325,6 +537,7 @@ def profile(db: Session, a: Agent) -> dict[str, Any]:
                 for v in db.scalars(select(AgentVersion).where(AgentVersion.agent_id == a.id).order_by(AgentVersion.version.desc()).limit(30))]
     calls = db.scalar(select(func.count(LLMCall.id)).where(LLMCall.agent_id == a.id)) or 0
     done = (a.tasks_succeeded or 0) + (a.tasks_failed or 0) + (a.tasks_blocked or 0)
+    finished = (a.tasks_succeeded or 0) + (a.tasks_failed or 0)
     return base | {
         "identity": {"persona_name": a.persona_name or a.name, "alt_names": a.alt_names or [], "title": a.title or a.name,
                      "traits": a.traits or [], "personality": a.personality,
@@ -340,10 +553,15 @@ def profile(db: Session, a: Agent) -> dict[str, Any]:
         "current_missions": current,
         "history": {"tasks": history, "versions": versions},
         "results": {"succeeded": a.tasks_succeeded, "failed": a.tasks_failed, "blocked": a.tasks_blocked,
-                    "success_rate": round((a.tasks_succeeded or 0) / done, 3) if done else None,
+                    # blocked (kill switch, budget, missing credentials or model) is an environment outcome, not failure
+                    "success_rate": round((a.tasks_succeeded or 0) / finished, 3) if finished else None,
                     "tokens_total": a.tokens_total, "cost_total_usd": a.cost_total_usd, "model_calls": calls,
-                    "onboarding": a.onboarding or {},
-                    "note": "Measured from recorded tasks and model calls; no figure here is estimated."},
+                    "onboarding": _onboarding_now(db, a),
+                    "note": "Counts from recorded tasks. Success rate = succeeded ÷ (succeeded + failed); blocked tasks are "
+                            "shown apart. Model calls count every attempt, including failed ones and calls outside tasks."},
+        "abilities": abilities_view(db, a),
+        "participation": participation(a.id),
+        "track_record": track_record(db, a),
         "communication": {"styles": a.communication_style or [], "languages": a.languages or []},
         "relationships": rels,
         "trace": {"tasks_traced": done, "observation": observation(a)},

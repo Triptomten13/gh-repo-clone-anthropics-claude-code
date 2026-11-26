@@ -281,6 +281,8 @@ class Orchestrator:
             else:
                 t.status, t.error, failed = TaskStatus.failed.value, "interrupted by restart (no attempts left)", failed + 1
                 t.finished_at = datetime.now(UTC)
+                if (row := db.get(Agent, t.agent_id)) is not None:  # keep the counters equal to the tasks table
+                    row.tasks_failed += 1
         if requeued or failed:
             gov.audit(db, "system", "orchestrator.recover", "tasks", requeued=requeued, failed=failed)
         db.commit()

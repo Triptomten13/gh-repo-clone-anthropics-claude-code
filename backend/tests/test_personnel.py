@@ -80,7 +80,10 @@ def test_seed_is_idempotent_and_respects_human_edits(fresh_db):
     db.commit()
     n = R.seed(db)
     db.commit()
-    assert n == {"species": 0, "specializations": 0, "departments": 0, "identities": 0, "restored": 0, "relationships": 0}
+    # nothing re-seeded or restored; the install record may refresh because its identity check shows the new name
+    assert {k: v for k, v in n.items() if k != "installed"} == {"species": 0, "specializations": 0, "departments": 0,
+                                                                 "identities": 0, "restored": 0, "relationships": 0}
+    assert n.get("installed", 0) <= 1
     assert db.get(Agent, "ceo").persona_name == "Edited by a human"
     db.close()
 

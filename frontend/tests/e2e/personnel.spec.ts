@@ -113,3 +113,41 @@ test("G-SUS proposes an agent in chat; nothing is created until approved, and Ca
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByText("Proposal dismissed — nothing was created.")).toBeVisible();
 });
+
+test("originals come installed and ready: run an ability from the profile and it shows in the measured track record", async ({ page }) => {
+  await openShell(page, "/personnel/ceo");
+  await expect(page.getByTestId("install-status")).toContainText("Installed and ready");
+  const review = page.getByTestId("ability").filter({ hasText: "Weekly portfolio review" });
+  await expect(review).toContainText("works without an AI model");
+  const run = page.getByRole("button", { name: "Run Weekly portfolio review", exact: true });
+  const again = page.getByRole("button", { name: "Run Weekly portfolio review again", exact: true });
+  const started = page.getByText(/Started as task #\d+/);
+  await run.click();
+  await expect(started.or(again)).toBeVisible();
+  // the same request again is not repeated: the earlier task is shown; "Run again" deliberately starts a new one
+  await run.click();
+  await expect(review.getByRole("status")).toContainText("nothing new was started");
+  const before = (await started.count()) ? await started.textContent() : "";
+  await again.click();
+  await expect(review.getByRole("status")).toHaveCount(0);
+  await expect(started).toBeVisible();
+  await expect(started).not.toHaveText(before ?? "");
+  await expect(review).toContainText(/run \d+×/);                                      // counted from stored tasks
+  await expect(page.getByText("Agents do not change their own behaviour from experience", { exact: false })).toBeVisible();
+  await expect(page.getByText("No recorded work yet")).toHaveCount(0);
+  // an ability that is started elsewhere links there instead of offering Run
+  await openShell(page, "/personnel/experiments");
+  const evaluate = page.getByTestId("ability").filter({ hasText: "Evaluate experiment" });
+  await expect(evaluate.getByRole("link", { name: /→/ })).toBeVisible();
+  await expect(evaluate.getByRole("button", { name: /^Run/ })).toHaveCount(0);
+});
+
+test("a persona specialist says where it takes part, and HQ lists the same people as Personnel", async ({ page }) => {
+  await openShell(page, "/personnel/p_the_architect");
+  await expect(page.getByTestId("install-status")).toContainText("Installed and ready");
+  await expect(page.getByRole("link", { name: /Structured discussion/ })).toBeVisible();
+  await openShell(page, "/hq");
+  await page.getByRole("button", { name: /Security Division/ }).click();
+  await expect(page.getByRole("link", { name: "Security & Governance" })).toBeVisible();
+  await expect(page.getByRole("cell").getByRole("link").first()).toBeVisible();
+});

@@ -110,6 +110,10 @@ with TestClient(app) as c:
                                                                            "permission_level": 2},
                                                                   "source": "API", "duplicate_choice": "new", "use_model": False}),
                                ("get", "/api/personnel/agents/c_pg_moth/status", None),
+                               # the originals come installed: abilities run through the orchestrator, track record SQL on PG
+                               ("post", "/api/personnel/agents/ceo/abilities/run", {"task_type": "ceo.weekly_review"}),
+                               ("post", "/api/personnel/agents/model_hunter/test", None),
+                               ("get", "/api/personnel/ceo", None),
                                ("patch", "/api/personnel/agents/c_pg_moth", {"changes": {"traits": ["Calm"]}, "note": "pg"}),
                                ("post", "/api/personnel/agents/c_pg_moth/lifecycle", {"action": "archive"}),
                                ("post", "/api/gsus/runs", {"objective": "Vem kan övervaka infrastrukturen?", "settings": {"use_llm": False}})]:
@@ -123,6 +127,12 @@ with TestClient(app) as c:
         failures.append(("/api/daemon/costs", r.text[:300]))
     r = c.post("/api/ai/evals/run")
     print(f"{r.status_code} evals", [(s["suite"], s["score"]) for s in r.json()["suites"]])
+    p = c.get("/api/personnel/ceo").json()
+    ready = p["results"]["onboarding"]["install"]["ready"]
+    runs = next(x["runs"] for x in p["abilities"] if x["task_type"] == "ceo.weekly_review")
+    print("ceo installed and ready:", ready, "· weekly review runs:", runs, "· track record tasks:", p["track_record"]["totals"]["tasks"])
+    if not (ready and runs >= 1 and p["track_record"]["totals"]["tasks"] >= 1):
+        failures.append(("/api/personnel/ceo", "install record, ability run count or track record missing on PostgreSQL"))
 if failures:
     print("FAILURES:", failures)
     sys.exit(1)

@@ -91,3 +91,29 @@ export function LocalExternalBars({ data }: { data: { date: string; local: numbe
     </div>
   );
 }
+
+/** An agent's measured work per ISO week: succeeded / failed / blocked stacked (one unit: tasks, one axis).
+ *  Legend names every series in text (never colour alone); the week's total is written above each bar. */
+export function TrackRecordBars({ data }: { data: { week: string; succeeded: number; failed: number; blocked: number }[] }) {
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap gap-4 text-[11.5px] text-ink-2">
+        <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm bg-series-3" />Succeeded</span>
+        <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm bg-series-2" />Failed</span>
+        <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm bg-line-strong" />Blocked (not counted as failure)</span>
+      </div>
+      <ResponsiveContainer width="100%" height={170}>
+        <BarChart data={data} margin={{ top: 14, right: 8, bottom: 0, left: 0 }}>
+          <CartesianGrid stroke="#2e2d2a" vertical={false} />
+          <XAxis dataKey="week" {...AXIS} tickFormatter={(w: string) => w.slice(5)} minTickGap={12} />
+          <YAxis {...AXIS} width={28} allowDecimals={false} />
+          <Tooltip {...TOOLTIP} cursor={{ fill: "#ffffff08" }} />
+          <Bar dataKey="succeeded" name="Succeeded" stackId="a" fill="#199e70" />
+          <Bar dataKey="failed" name="Failed" stackId="a" fill="#d95926" />
+          <Bar dataKey="blocked" name="Blocked" stackId="a" fill="#3b3950" radius={[3, 3, 0, 0]}
+            label={(p: any) => { const d = data[p.index]; const tot = (d?.succeeded ?? 0) + (d?.failed ?? 0) + (d?.blocked ?? 0); return tot ? <text x={p.x + p.width / 2} y={p.y - 4} textAnchor="middle" fill="#c3c2b7" fontSize={10}>{tot}</text> : <g />; }} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}

@@ -25,6 +25,7 @@ from ..knowledge.extract import ExtractionError, extract
 from ..models import (EVIDENCE_CLASSES, MEMORY_SCOPES, Agent, Annotation, Approval, AuditLog, BrandConcept, CanonAssertion, CanonChapter,
                       CanonVersion, CanonWork, CreativeAsset, Document, DocumentChunk, DocumentRelation, Entity, EntityMention, Experiment,
                       GsusRun, GsusStep, LLMCall, MemoryItem, Task, TimelineEvent, User)
+from ..personnel import personnel_data as P
 from ..security.auth import current_user, require_role
 from .routes import row
 
@@ -752,25 +753,32 @@ def gsus_chat(body: ChatIn, db: Session = Depends(get_db), user: User = Depends(
 
 # =================================================================== Demonkoncernen HQ
 DEPARTMENTS: dict[str, dict[str, Any]] = {
-    "executive": {"title": "Executive Office", "purpose": "Strategy, goals, planning and oversight", "divisions": ["executive"]},
+    "executive": {"title": "Executive Office", "purpose": "Strategy, goals, planning and oversight", "divisions": ["executive"],
+                  "departments": ["executive_command", "strategic_planning"]},
     "research": {"title": "Research Division", "purpose": "Research agents, source analysis, intelligence, discovery",
-                 "divisions": ["research", "opportunity", "commercial", "field_ops"]},
+                 "divisions": ["research", "opportunity", "commercial", "field_ops"],
+                 "departments": ["research_intelligence", "external_operations", "commercial_operations", "product_engineering"]},
     "development": {"title": "Development Division", "purpose": "Engineering, architecture, testing and releases (Claude Code subagents + CI)",
-                    "divisions": []},
-    "archive": {"title": "Archive Division", "purpose": "Documents, knowledge, memory and historical research", "divisions": []},
+                    "divisions": [], "departments": ["software_engineering"]},
+    "archive": {"title": "Archive Division", "purpose": "Documents, knowledge, memory and historical research", "divisions": [],
+                "departments": ["knowledge_archive"]},
     "creative": {"title": "Creative Division", "purpose": "Writing, design, visual concepts and creative experiments",
-                 "divisions": ["brand", "creative_studio", "marketing"]},
+                 "divisions": ["brand", "creative_studio", "marketing"], "departments": ["creative_intelligence"]},
     "operations": {"title": "Operations Division", "purpose": "Workflows, integrations, scheduled tasks and system health",
-                   "divisions": ["operations", "commerce"]},
-    "security": {"title": "Security Division", "purpose": "Access control, threat detection, audit and incidents", "divisions": []},
-    "laboratory": {"title": "Laboratory", "purpose": "Experiments, model evaluations and new AI capabilities", "divisions": []},
+                   "divisions": ["operations", "commerce"],
+                   "departments": ["infrastructure_operations", "automation_optimization", "data_engineering", "quality_assurance"]},
+    "security": {"title": "Security Division", "purpose": "Access control, threat detection, audit and incidents", "divisions": [],
+                 "departments": ["security_governance"]},
+    "laboratory": {"title": "Laboratory", "purpose": "Experiments, model evaluations and new AI capabilities", "divisions": [],
+                   "departments": ["ai_model_development"]},
 }
 
 
 def _dept(db: Session, key: str) -> dict[str, Any]:
     spec = DEPARTMENTS[key]
     since = datetime.now(UTC) - timedelta(days=1)
-    agents = db.scalars(select(Agent).where(Agent.division.in_(spec["divisions"]))).all() if spec["divisions"] else []
+    # members come from the personnel register's functional departments, so HQ and Personnel always agree
+    agents = db.scalars(select(Agent).where(Agent.department_key.in_(spec["departments"]), Agent.lifecycle != "ARCHIVED")).all()
     ids = [a.id for a in agents]
     tasks = db.scalars(select(Task).where(Task.agent_id.in_(ids)).order_by(Task.id.desc()).limit(15)).all() if ids else []
     alerts = db.scalars(select(Task).where(Task.agent_id.in_(ids), Task.status.in_(("failed", "blocked")), Task.created_at >= since)).all() if ids else []
@@ -780,8 +788,7 @@ def _dept(db: Session, key: str) -> dict[str, Any]:
                    "gsus_runs": db.query(GsusRun).count(), "waiting_for_approval": db.query(GsusRun).filter(GsusRun.status == "waiting_for_approval").count()}
     elif key == "archive":
         metrics = {"documents": db.query(Document).count(), "chunks": db.query(DocumentChunk).count(), "entities": db.query(Entity).count(),
-                   "canon_works": db.query(CanonWork).count(), "canon_chapters": db.query(CanonChapter).count(),
-                   "canon_contradictions": len(canon.contradictions(db)), "memory_items": db.query(MemoryItem).count()}
+                   "memory_items": db.query(MemoryItem).count()}   # Archivum (canon) is not part of the app any more (D-027)
     elif key == "creative":
         metrics = {"concepts": db.query(BrandConcept).count(), "assets": db.query(CreativeAsset).count()}
     elif key == "operations":
@@ -804,6 +811,7 @@ def _dept(db: Session, key: str) -> dict[str, Any]:
                    "verification": "scripts/verify.sh runs lint, tests, type check and build"}
     status = "attention" if alerts or (key == "security" and metrics.get("kill_switch", {}).get("engaged")) else "nominal"
     return {"id": key, **{k: v for k, v in spec.items() if k != "divisions"}, "status": status,
+            "personnel_departments": [{"key": d["key"], "name": d["name"]} for d in P.DEPARTMENTS if d["key"] in spec["departments"]],
             "agents": [{"id": a.id, "name": a.name, "status": a.status, "level": a.permission_level, "ok": a.tasks_succeeded,
                         "failed": a.tasks_failed, "blocked": a.tasks_blocked, "cost_usd": round(a.cost_total_usd, 4)} for a in agents],
             "recent_tasks": [{"id": t.id, "type": t.type, "agent": t.agent_id, "status": t.status, "created_at": t.created_at} for t in tasks],

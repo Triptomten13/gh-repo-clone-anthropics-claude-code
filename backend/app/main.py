@@ -28,7 +28,7 @@ from .api.flare_routes import router as flare_router
 from .api.routes import router
 from .api.streaming import STREAM_HEADERS
 from .config import get_settings
-from .db import SessionLocal, init_db
+from .db import SessionLocal, migrate_to_head
 from .governance.core import bus
 from .models import Task
 from .security.auth import decode_token
@@ -41,7 +41,7 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     if s.env == "production" and s.secret_key == "dev-insecure-change-me":  # noqa: S105 - guard against the dev default
         raise RuntimeError("SECRET_KEY must be set in production")
-    init_db()
+    migrate_to_head()  # any database, any start path: brought to the current schema before seeding
     db = SessionLocal()
     orch = build_orchestrator()
     try:

@@ -11,14 +11,18 @@ cd backend
 pip install -r requirements-dev.txt
 pip install -r requirements-local-ai.txt     # optional but needed for local models (llama.cpp, prebuilt CPU wheel)
 cp ../.env.example ../.env                   # set SECRET_KEY for anything beyond a laptop
-alembic upgrade head
-uvicorn app.main:app --port 8000             # binds 127.0.0.1 by default
+uvicorn app.main:app --port 8000             # binds 127.0.0.1 by default; creates/upgrades the database itself
 
 # frontend (second shell)
 cd frontend
 npm ci
 npm run build && node .next/standalone/server.js   # or simply: scripts/dev.sh --prod  (does all of this, health-checked)
 ```
+
+Every start brings the database to the current schema before anything else (Alembic, `db.migrate_to_head`), then
+installs the 65 original agents and checks each one — no manual `alembic upgrade head` is needed. If the database is in a
+state it cannot fix safely (for example tables created ahead of their migration that already hold rows), the start stops
+with a message that says what it found, and nothing is changed. `alembic upgrade head` by hand still works.
 
 The browser talks only to the web server (port 3000), which proxies `/api` and `/health` to the backend
 (`BACKEND_URL`, default `http://127.0.0.1:8000`, read at build time). Phones and tablets: see

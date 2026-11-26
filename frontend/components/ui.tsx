@@ -38,15 +38,15 @@ export function Stat({ label, value, sub, accent = false }: { label: string; val
   );
 }
 
-type BtnProps = { children: ReactNode; onClick?: () => void; variant?: "primary" | "ghost" | "danger"; disabled?: boolean; busy?: boolean; type?: "button" | "submit"; title?: string };
-export function Button({ children, onClick, variant = "ghost", disabled, busy, type = "button", title }: BtnProps) {
+type BtnProps = { children: ReactNode; onClick?: () => void; variant?: "primary" | "ghost" | "danger"; disabled?: boolean; busy?: boolean; type?: "button" | "submit"; title?: string; label?: string };
+export function Button({ children, onClick, variant = "ghost", disabled, busy, type = "button", title, label }: BtnProps) {
   const styles = {
     primary: "bg-violet text-black hover:brightness-110 font-semibold",
     ghost: "border border-line-strong text-ink-2 hover:bg-surface-2 hover:text-ink",
     danger: "border border-critical/60 text-[#f08a8a] hover:bg-critical/15",
   }[variant];
   return (
-    <button type={type} title={title} onClick={onClick} disabled={disabled || busy}
+    <button type={type} title={title} aria-label={label} onClick={onClick} disabled={disabled || busy}
       className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] transition pointer-coarse:min-h-10 disabled:cursor-not-allowed disabled:opacity-40 ${styles}`}>
       {busy && <Loader2 size={13} className="animate-spin" />}
       {children}

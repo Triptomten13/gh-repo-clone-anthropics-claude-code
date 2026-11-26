@@ -85,7 +85,32 @@ Lifecycle: `DRAFT → (PENDING_REVIEW) → READY → INITIALIZING → ACTIVE | A
 * **The 65 originals are guaranteed on every start** (D-027): a missing agent is recreated; an empty or broken identity,
   or an impossible lifecycle (an original drafted or archived), is restored to the original. Valid edits and pauses are
   kept; **Restore original identity** on a profile resets one on request (versioned; permissions untouched).
-* **Achievements** are computed from recorded outcomes only (missions completed, no failures over 10+, onboarding passed).
+* **Achievements** are computed from recorded outcomes only (tasks completed, no failures over 10+, onboarding passed,
+  installed and ready).
+
+### 4a. Installed and ready (D-028)
+
+* **On every start** the database is migrated to the current schema (`db.migrate_to_head`), the 65 originals are
+  restored where needed, and each gets an **install record** (`onboarding.install`): identity, department, reporting line
+  to G-SUS, registered in the orchestrator, has work it can do, catalogue entry, limits, status. It is stored only when a
+  result changes. The profile re-runs the checks when it opens (a pause shows at once) and shows *Installed and ready*;
+  **Run test** on an original runs them again. Installation checks never earn the *capability checks passed* badge.
+* **Abilities** — what an agent can actually be asked to do: the 48 task types routed to the 29 code agents
+  (`personnel/abilities_data.py`, kept identical to the orchestrator's routes by a test), each with what it does, the input
+  it needs (none, a product, a supplier, keywords, an amount), whether it works without an AI model, whether it uses the
+  internet, and its side effects. An admin or operator starts one from the profile
+  (`POST /api/personnel/agents/{id}/abilities/run`); it becomes an ordinary orchestrated task — budgets, kill switch,
+  dedupe, the agent's own checks and approval requests, audit. The same request that is still running or succeeded
+  within the dedupe window (24 h by default) is shown rather than repeated; **Run again** forces a new run (`rerun`,
+  audited). Abilities that start elsewhere link to that page.
+* **Persona specialists** (36 of the 65) have no task types; their profile names the sessions where they take a seat
+  (Creative council, Panel, Structured discussion, Field brand factory) or says they are named members G-SUS can consult.
+* **Track record** — the honest form of "learning and developing". Agents do **not** change their own behaviour from
+  experience. The profile shows the last 12 weeks from stored tasks only: succeeded / failed / blocked per week, success
+  rate = succeeded ÷ (succeeded + failed) (blocked shown apart), median duration, share retried, tokens and cost, recent
+  failures. A skill shows as *practised* after ≥ 10 finished runs on ≥ 2 days with ≥ 2 distinct inputs; that never
+  rewrites the skill. A skill's basis is always *assigned* when a person or a model sets it — *tested* and *measured* are
+  refused. The Self-Improvement agent proposes changes only from ≥ 5 finished tasks in 30 days, blocked excluded.
 
 ## 5. Custom Agent Creator — one pipeline
 
@@ -137,6 +162,7 @@ orchestrator (`custom.<id>`) → department & supervisor → configuration (inst
 `GET /api/personnel/meta` · `GET /api/personnel/hierarchy` · `GET /api/personnel/{id}` ·
 `POST /api/personnel/design` · `/generate` · `/preview` · `/validate` · `/drafts` · `/agents` (create) ·
 `GET /api/personnel/agents/{id}/status` · `POST …/onboarding` · `…/test` · `…/lifecycle` · `…/evaluate` · `…/missions` ·
+`…/abilities/run` (admin/operator) · `…/restore` ·
 `PATCH /api/personnel/agents/{id}` · `POST/DELETE /api/personnel/relationships` ·
 `GET/POST /api/bestiary`, `GET/PATCH /api/bestiary/{key}` · `GET/POST /api/specializations` ·
 `GET/POST /api/departments`, `PATCH /api/departments/{key}`. Level requests are applied with
@@ -146,7 +172,8 @@ Reads: any signed-in user. Design/preview/validate: `work.run`. Everything that 
 ## 8. Interface
 
 `/personnel` (register with search, filters, sort, chain of command, departments; **+ CREATE NEW AGENT**),
-`/personnel/[id]` (profile + management), `/personnel/create` (ten steps — Identity, Species, Specialization,
+`/personnel/[id]` (profile + management; *Ready to work* — install checks, abilities with **Run**, where a persona
+takes part — and *Track record* above the 13 sections), `/personnel/create` (ten steps — Identity, Species, Specialization,
 Personality, Mission, Competencies, Tools, Permissions, Review, Create — with a live preview from the real service, AI
 buttons on every field, *Let AI design my agent* with up to three alternatives, drafts on the server and an autosave in
 this browser), `/bestiary` (beings and specializations, search by alternative names, filters by type, origin and entry
@@ -172,4 +199,4 @@ does not look like a small demon; colour is never the only signal.
 * Code agents keep their structured task types; free-text missions go to custom agents (or to code agents via G-SUS).
 * A suggested new department is recorded, not created; an administrator creates it.
 * Personas (the deep judgement profiles used by Rocky Flare) remain separate from the personnel identity.
-* Not deployed; not committed (awaiting the owner's approval).
+* Committed on the development branch; not deployed.

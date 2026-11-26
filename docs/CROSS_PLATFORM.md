@@ -154,7 +154,7 @@ Automated checks find only part of real issues: a screen-reader pass (VoiceOver,
 
 ## 8. Production readiness checklist
 
-- [ ] `APP_ENV=production`, long random `SECRET_KEY`, separate `CREDENTIALS_KEY`; PostgreSQL; `alembic upgrade head`
+- [ ] `APP_ENV=production`, long random `SECRET_KEY`, separate `CREDENTIALS_KEY`; PostgreSQL (migrations run on every start; `alembic upgrade head` by hand also works)
 - [ ] TLS in front (`docker compose --profile https`, `DK_SITE=<your domain>`); API and web ports not published publicly
 - [ ] `FORWARDED_ALLOW_IPS` trusts only the proxy; `API_RATE_PER_MIN` sized for your users
 - [ ] Backups running and one restore tested (docs/BACKUP_RECOVERY.md)

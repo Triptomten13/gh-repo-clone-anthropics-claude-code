@@ -19,7 +19,7 @@ import sys
 
 from sqlalchemy import func, select
 
-from .db import SessionLocal, init_db
+from .db import SessionLocal, migrate_to_head
 from .governance import core as gov
 from .models import User
 from .security.auth import hash_password
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if os.getenv("CLI_INIT_DB", "1") == "1":
-        init_db()  # create tables on a brand-new SQLite dev database; a no-op when they exist
+        migrate_to_head()  # same as the app: a new database is created, an older one migrated, never left half-done
     db = SessionLocal()
     actor = _actor()
     try:

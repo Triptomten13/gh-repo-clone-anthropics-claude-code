@@ -86,7 +86,7 @@ def normalize(spec: dict[str, Any] | None) -> dict[str, Any]:
         name = _clip(k.get("name"), 80)
         if name and name.lower() not in {x["name"].lower() for x in skills}:
             level = k.get("level") if k.get("level") in P.SKILL_LEVELS else "Unverified"
-            basis = k.get("basis") if k.get("basis") in P.SKILL_BASIS else "assigned"
+            basis = "assigned"  # "tested"/"measured" are never accepted from a person or a model: only evidence may set them
             skills.append({"name": name, "level": level, "basis": basis, "ai_generated": bool(k.get("ai_generated"))})
     try:
         level = int(s.get("permission_level", DEFAULT_LEVEL))
@@ -965,6 +965,9 @@ def run_tests(db: Session, a: Agent, *, use_model: bool = True) -> dict[str, Any
     from ..agents.catalog import build_orchestrator
     from ..governance.tool_gateway import TOOLS
 
+    if R.is_original(a.id):  # the 65 originals: their behaviour is code (covered by the test suite) — check the install
+        build_orchestrator()
+        return R.install_record(db, a)["tests"]
     res: list[dict[str, Any]] = []
     add = lambda id_, name, kind, ok, detail: res.append({"id": id_, "name": name, "kind": kind,  # noqa: E731
                                                           "status": ("pass" if ok else "fail") if ok is not None else "skipped",

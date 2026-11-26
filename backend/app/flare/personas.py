@@ -244,6 +244,8 @@ DEFAULT_COUNCIL = ["creative_director", "tactical_design_director", "survival_re
                    "commercial_analyst", "the_accountant", "devils_advocate"]
 DEFAULT_PANEL = ["creative_director", "marketing_strategist", "audience_analyst", "commercial_analyst", "devils_advocate"]
 DEFAULT_COMPETITORS = ["creative_director", "the_visionary", "art_director", "brand_storyteller", "tactical_brand_strategist"]
+# Field Operations → "Run brand factory" (frontend/app/(shell)/field/page.tsx FIELD_COMPETITORS; tests keep the two equal)
+FIELD_COMPETITORS = ["tactical_brand_strategist", "ancient_symbolism_ad", "edc_designer", "nordic_preparedness", "tactical_design_director"]
 DISCUSSION_SEATS = [("the_scout", "scout"), ("the_visionary", "visionary"), ("the_architect", "architect"), ("the_accountant", "accountant"),
                     ("devils_advocate", "devils_advocate"), ("creative_director", "creative_director"), ("the_ceo", "ceo")]
 

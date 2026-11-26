@@ -17,11 +17,11 @@ from sqlalchemy.orm import Session
 
 from ..db import SessionLocal, get_db
 from ..governance import core as gov
-from ..models import Agent, AgentRelationship, Department, Species, Specialization, User
+from ..models import Agent, AgentRelationship, Department, Species, Specialization, Task, User
 from ..personnel import creator as C
 from ..personnel import personnel_data as P
 from ..personnel import registry as R
-from ..security.auth import current_user
+from ..security.auth import current_user, require_role
 from ..security.rbac import has, require_permission
 
 router = APIRouter(prefix="/api", tags=["personnel"])
@@ -294,6 +294,68 @@ def creator_restore(aid: str, db: Session = Depends(get_db), user: User = Depend
         raise _err(e) from e
     db.commit()
     return R.profile(db, a)
+
+
+class AbilityRunIn(BaseModel):
+    task_type: str = Field(min_length=3, max_length=96)
+    product_id: int | None = None
+    supplier_id: int | None = None
+    keywords: list[str] = Field(default_factory=list, max_length=20)
+    amount_sek: float | None = Field(default=None, ge=0, le=1e10)
+    rerun: bool = False   # True: start a new task even if the same request ran within the dedupe window
+
+
+@router.post("/personnel/agents/{aid}/abilities/run")
+def ability_run(aid: str, body: AbilityRunIn, bg: BackgroundTasks, db: Session = Depends(get_db),
+                user: User = Depends(require_role("admin", "operator"))):
+    """Start one of an original agent's documented abilities from its profile. The same governed path as POST /api/tasks
+    (same roles): permission level, budgets, kill switch, dedupe, approvals and audit all apply. The same request that is
+    still running or succeeded within the dedupe window is returned instead of repeating its side effects ("reused"),
+    unless the person asks to run it again (rerun, recorded in the audit)."""
+    from ..agents.catalog import build_orchestrator
+    from ..agents.orchestrator import GovernanceError
+    from ..models import Product, Supplier
+    from ..personnel.abilities_data import ABILITIES
+
+    a = _agent(db, aid)
+    spec = next((x for x in ABILITIES.get(aid, []) if x["task_type"] == body.task_type), None)
+    if spec is None:
+        raise HTTPException(404, f"{a.persona_name or aid} has no ability '{body.task_type}'")
+    run = spec["run"]
+    if run["kind"] == "link":
+        raise HTTPException(409, {"message": f"{spec['label']} is started elsewhere: {run['where']}", "redirect": run["href"]})
+    payload: dict[str, Any] = {}
+    if run["kind"] in ("product", "supplier") and run.get("product") is not False and body.product_id is not None:
+        if db.get(Product, body.product_id) is None:
+            raise HTTPException(404, f"no product #{body.product_id}")
+        payload["product_id"] = body.product_id
+    if run["kind"] == "product" and run.get("required") and "product_id" not in payload:
+        raise HTTPException(422, "choose a product")
+    if run["kind"] == "supplier":
+        if body.supplier_id is None or db.get(Supplier, body.supplier_id) is None:
+            raise HTTPException(422, "choose a supplier")
+        payload["supplier_id"] = body.supplier_id
+    if run["kind"] == "keywords":
+        words = [w.strip() for w in body.keywords if w.strip()][:20]
+        if words:
+            payload["keywords"] = words
+    if run["kind"] == "amount" and body.amount_sek is not None:
+        payload["available_sek"] = body.amount_sek
+    orch = build_orchestrator()
+    if orch.routes.get(body.task_type) != aid:
+        raise HTTPException(409, f"{body.task_type} is not routed to {aid} in this build")
+    before = db.scalar(select(func.max(Task.id))) or 0
+    try:
+        t = orch.submit(db, body.task_type, payload, requested_by=f"user:{user.email}", force=body.rerun)
+    except GovernanceError as e:
+        raise HTTPException(409, str(e)) from e
+    reused = t.id is not None and t.id <= before
+    gov.audit(db, user.email, "personnel.ability_run", f"task:{t.id}", agent=aid, task_type=body.task_type,
+              rerun=body.rerun, reused=reused)
+    db.commit()
+    if not reused:
+        bg.add_task(orch.drain, 50)
+    return {"task_id": t.id, "status": t.status, "task_type": body.task_type, "reused": reused}
 
 
 class MissionIn(BaseModel):

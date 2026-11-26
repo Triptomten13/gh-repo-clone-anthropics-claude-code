@@ -50,8 +50,14 @@ export default function HQ() {
       {d ? (
         <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
           <Card title={`${d.title} · agents`} pad={false}>
-            {d.agents.length ? <Table head={["Agent", "Status", "Lvl", "OK/blk/fail", "$"]}>{d.agents.map((a: any) => <tr key={a.id}><td className="text-[12.5px]">{a.name}</td><td><StatusBadge status={a.status} /></td><td className="num">{a.level}</td><td className="num">{a.ok}/{a.blocked}/{a.failed}</td><td className="num">{a.cost_usd}</td></tr>)}</Table>
-              : <div className="p-4 text-[12.5px] text-ink-3">This department has no runtime agents; its work is shown in the metrics.</div>}
+            {d.agents.length ? <Table head={["Agent", "Status", "Lvl", "OK/blk/fail", "$"]}>{d.agents.map((a: any) => <tr key={a.id}><td className="text-[12.5px]"><Link href={`/personnel/${a.id}`} className="text-ink hover:text-cyan hover:underline">{a.name}</Link></td><td><StatusBadge status={a.status} /></td><td className="num">{a.level}</td><td className="num">{a.ok}/{a.blocked}/{a.failed}</td><td className="num">{a.cost_usd}</td></tr>)}</Table>
+              : <div className="p-4 text-[12.5px] text-ink-3">No active agents in these departments yet; the work is shown in the metrics.</div>}
+            {(d.personnel_departments ?? []).length > 0 && (
+              <div className="border-t border-line p-3 text-[12px] text-ink-3">
+                Members come from the Personnel register:{" "}
+                {d.personnel_departments.map((p: any, i: number) => <span key={p.key}>{i ? " · " : ""}<Link href={`/personnel?department=${p.key}`} className="text-cyan hover:underline">{p.name}</Link></span>)}
+              </div>
+            )}
           </Card>
           <Card title="Recent work & alerts">
             {d.alerts.length > 0 && <ul className="mb-3 space-y-1">{d.alerts.map((a: any) => <li key={a.task_id} className="text-[12px]"><StatusBadge status={a.status} /> <span className="font-mono">{a.type}</span> <span className="text-ink-3">{a.error}</span></li>)}</ul>}

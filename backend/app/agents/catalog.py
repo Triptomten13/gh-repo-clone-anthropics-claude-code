@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, UTC
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -521,14 +521,25 @@ class SelfImprovementAgent(BaseAgent):
         exps = ctx.db.scalars(select(Experiment).where(Experiment.status.in_(("completed", "abandoned")))).all()
         errs = [experiments.prediction_error(e.predicted, e.actual)["mape"] for e in exps]
         errs = [x for x in errs if x is not None]
-        agents = ctx.db.scalars(select(Agent)).all()
+        # last 30 days from the tasks table; blocked (kill switch, budget, credentials, no model) is not a failure;
+        # nothing is proposed from fewer than 5 finished tasks
+        from sqlalchemy import func
+
+        since = datetime.now(UTC) - timedelta(days=30)
+        counts: dict[str, dict[str, int]] = {}
+        for agent_id, status, n in ctx.db.execute(select(Task.agent_id, Task.status, func.count(Task.id))
+                                                  .where(Task.created_at >= since).group_by(Task.agent_id, Task.status)).all():
+            counts.setdefault(agent_id, {})[status] = n
         perf = []
-        for a in agents:
-            n = a.tasks_succeeded + a.tasks_failed + a.tasks_blocked
-            perf.append({"agent": a.id, "tasks": n, "success_rate": round(a.tasks_succeeded / n, 3) if n else None,
-                         "failure_rate": round(a.tasks_failed / n, 3) if n else None, "cost_usd": round(a.cost_total_usd, 4)})
-        proposals = [f"Investigate failures of agent '{p['agent']}' (failure rate {p['failure_rate']})"
-                     for p in perf if p["failure_rate"] and p["failure_rate"] > 0.2]
+        for a in ctx.db.scalars(select(Agent)).all():
+            c = counts.get(a.id, {})
+            ok, bad, blocked = c.get("succeeded", 0), c.get("failed", 0), c.get("blocked", 0)
+            finished = ok + bad
+            perf.append({"agent": a.id, "tasks": finished + blocked, "finished": finished, "blocked": blocked,
+                         "success_rate": round(ok / finished, 3) if finished else None,
+                         "failure_rate": round(bad / finished, 3) if finished else None, "cost_usd": round(a.cost_total_usd, 4)})
+        proposals = [f"Investigate failures of agent '{p['agent']}' (failure rate {p['failure_rate']} over {p['finished']} finished tasks, "
+                     "last 30 days)" for p in perf if p["finished"] >= 5 and p["failure_rate"] and p["failure_rate"] > 0.2]
         mape = round(sum(errs) / len(errs), 4) if errs else None
         if mape is not None and mape > 0.5:
             proposals.append("Forecasts miss by >50% on average: widen uncertainty and recalibrate CTR/CVR planning assumptions")
