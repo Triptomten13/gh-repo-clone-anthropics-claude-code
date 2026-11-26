@@ -55,7 +55,8 @@ export default function HQ() {
             {(d.personnel_departments ?? []).length > 0 && (
               <div className="border-t border-line p-3 text-[12px] text-ink-3">
                 Members come from the Personnel register:{" "}
-                {d.personnel_departments.map((p: any, i: number) => <span key={p.key}>{i ? " · " : ""}<Link href={`/personnel?department=${p.key}`} className="text-cyan hover:underline">{p.name}</Link></span>)}
+                {d.personnel_departments.map((p: any, i: number) => <span key={p.key || "none"}>{i ? " · " : ""}{p.key
+                  ? <Link href={`/personnel?department=${p.key}`} className="text-cyan hover:underline">{p.name}</Link> : <span className="text-ink-2">{p.name}</span>}</span>)}
               </div>
             )}
           </Card>

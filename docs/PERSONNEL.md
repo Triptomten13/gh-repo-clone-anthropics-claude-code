@@ -102,13 +102,17 @@ Lifecycle: `DRAFT → (PENDING_REVIEW) → READY → INITIALIZING → ACTIVE | A
   (`POST /api/personnel/agents/{id}/abilities/run`); it becomes an ordinary orchestrated task — budgets, kill switch,
   dedupe, the agent's own checks and approval requests, audit. The same request that is still running or succeeded
   within the dedupe window (24 h by default) is shown rather than repeated; **Run again** forces a new run (`rerun`,
-  audited). Abilities that start elsewhere link to that page.
+  audited). Abilities that start elsewhere link to that page. A paused or suspended agent's abilities are not started
+  (the request is refused with the reason instead of queueing a task that would only be blocked). Each ability shows
+  finished runs (succeeded + failed) with blocked and in-progress work apart.
 * **Persona specialists** (36 of the 65) have no task types; their profile names the sessions where they take a seat
   (Creative council, Panel, Structured discussion, Field brand factory) or says they are named members G-SUS can consult.
 * **Track record** — the honest form of "learning and developing". Agents do **not** change their own behaviour from
   experience. The profile shows the last 12 weeks from stored tasks only: succeeded / failed / blocked per week, success
   rate = succeeded ÷ (succeeded + failed) (blocked shown apart), median duration, share retried, tokens and cost, recent
-  failures. A skill shows as *practised* after ≥ 10 finished runs on ≥ 2 days with ≥ 2 distinct inputs; that never
+  failures. Weeks are whole ISO weeks in UTC; durations count finished work only (not blocked tasks, not time lost to a
+  restart). A skill shows as *practised* after ≥ 10 finished runs on ≥ 2 days with ≥ 2 distinct inputs, counted over
+  every task type that exercises it; that never
   rewrites the skill. A skill's basis is always *assigned* when a person or a model sets it — *tested* and *measured* are
   refused. The Self-Improvement agent proposes changes only from ≥ 5 finished tasks in 30 days, blocked excluded.
 
@@ -190,6 +194,7 @@ does not look like a small demon; colour is never the only signal.
 | PostgreSQL | migration 0013 up/down/up; `scripts/pg_smoke.py` incl. create → edit → archive of a custom agent with a user-created species |
 | Playwright `tests/e2e/personnel.spec.ts` | 6 journeys × desktop, iPad, iPhone, Pixel = 24 passed |
 | Accessibility (axe, WCAG 2.2 AA) | no serious/critical violations on the new pages, desktop and phone |
+| **2026-11-26 — installed and ready (D-028)** | `test_ready.py` 20 and `test_schema_start.py` 11 passed; full backend suite 360 passed; PostgreSQL smoke incl. abilities + track record, and start-up migration on PostgreSQL (empty, current, damaged, three processes at once); Playwright personnel + navigation journeys on desktop and phone, unit tests, axe desktop + phone incl. `/personnel/ceo`, `/personnel/p_the_architect`, `/hq`: 32 passed, 1 skipped (needs a chat model) |
 
 ## 10. Limits and what is planned
 

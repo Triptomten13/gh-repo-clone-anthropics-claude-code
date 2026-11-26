@@ -30,6 +30,6 @@ case "$DB_URL" in
 esac
 if [[ -f "$SRC/archive.tar.gz" ]]; then mkdir -p "$ARCHIVE" && tar -xzf "$SRC/archive.tar.gz" -C "$ARCHIVE"; fi
 if [[ -f "$SRC/models.tar" ]]; then mkdir -p "$MODELS" && tar -xf "$SRC/models.tar" -C "$MODELS"; fi
-DATABASE_URL="$DB_URL" python3 -m alembic upgrade head   # bring an older backup up to the current schema
+DATABASE_URL="$DB_URL" python3 -m app.cli migrate   # bring an older backup up to the current schema (or stop, unchanged)
 echo "restored from $SRC."
 echo "If model weights were not in the backup: DAEMON CORE → Models → Install (or import the files offline; checksums in models.json are verified)."

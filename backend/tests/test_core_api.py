@@ -182,7 +182,8 @@ def test_ai_endpoints_evals_and_hq(client):
     skipped = client.post("/api/ai/evals/run?include_llm=true").json()["suites"][-1]
     assert skipped["suite"] == "llm_grounding" and skipped["skipped"] is True  # never reported as passed
     depts = {d["id"]: d for d in client.get("/api/hq/departments").json()}
-    assert set(depts) == {"executive", "research", "development", "archive", "creative", "operations", "security", "laboratory"}
+    # the 8 divisions, plus "other" only when some agent has no mapped department (here: test doubles from other tests)
+    assert set(depts) - {"other"} == {"executive", "research", "development", "archive", "creative", "operations", "security", "laboratory"}
     assert any(a["id"] == "gsus" for a in depts["executive"]["agents"])
     assert depts["laboratory"]["metrics"]["last_eval"]["suites"]
     gs = client.get("/api/flare/personas/gsus").json()

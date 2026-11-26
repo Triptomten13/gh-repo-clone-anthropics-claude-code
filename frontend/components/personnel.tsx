@@ -8,6 +8,7 @@ import { BookOpen, Feather, Info, Lightbulb, ScrollText, ShieldAlert, Sparkles, 
 import { useState, type ReactNode } from "react";
 import { Button, ErrorBanner, StatusBadge } from "@/components/ui";
 import { api } from "@/lib/api";
+import { readError } from "@/lib/errors";
 
 // ------------------------------------------------------------------------------------------------ sigils
 const PALETTE: Record<string, string[]> = {
@@ -225,13 +226,7 @@ export function ProposalCard({ proposal, runId, canCreate }: { proposal: any; ru
 }
 
 /** API errors from the creator carry {message, errors:[{field, message}]} as JSON in the message. */
-export function readError(e: unknown): string {
-  const m = (e as Error)?.message ?? String(e);
-  try {
-    const j = JSON.parse(m);
-    return [j.message, ...(j.errors ?? []).map((x: any) => `${x.field}: ${x.message}`)].filter(Boolean).join(" · ");
-  } catch { return m; }
-}
+export { readError };
 export function fieldErrors(e: unknown): Record<string, string> {
   try { return Object.fromEntries((JSON.parse((e as Error).message).errors ?? []).map((x: any) => [x.field, x.message])); } catch { return {}; }
 }
@@ -284,11 +279,16 @@ export function SkillsEditor({ value, onChange, levels }: { value: any[]; onChan
 }
 
 /** Onboarding capability checks: pass / fail / skipped — skipped is never counted as passed. */
+/** An original's "Run test" checks its installation; only created agents get capability (onboarding) checks. */
+export function checksTitle(t: any): string {
+  return String(t?.basis ?? "").startsWith("installation check") ? "Installation checks" : "Capability checks";
+}
+
 export function Tests({ t }: { t: any }) {
   if (!t) return <p className="mt-2 text-[12px] text-ink-3">No onboarding tests recorded (code agents are verified by the test suite; run a capability test to record one).</p>;
   return (
     <details className="mt-3 text-[12.5px]" open>
-      <summary className="cursor-pointer text-ink-2">Capability checks: {t.passed} passed · {t.failed} failed · {t.skipped} skipped {t.model ? `(model ${t.model})` : "(no model)"}</summary>
+      <summary className="cursor-pointer text-ink-2">{checksTitle(t)}: {t.passed} passed · {t.failed} failed · {t.skipped} skipped {t.model ? `(model ${t.model})` : "(no model)"}</summary>
       <ul className="mt-1 space-y-0.5">{t.results.map((r: any) => <li key={r.id} className="flex flex-wrap items-center gap-1.5"><StatusBadge status={r.status} /><span>{r.name}</span><span className="text-[11px] text-ink-3">{r.kind} · {r.detail}</span></li>)}</ul>
       <p className="mt-1 text-[11px] text-ink-3">{t.basis}. {t.note}</p>
     </details>

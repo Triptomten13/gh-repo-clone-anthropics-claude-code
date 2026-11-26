@@ -28,7 +28,8 @@ scripts/restore.sh --force backups/20261105T145748Z  # overwrite; an existing SQ
 ```
 
 The script verifies `SHA256SUMS` before touching anything (a tampered backup is refused), restores the database and the
-Archive files, restores weights if present, and runs `alembic upgrade head` so an older backup reaches the current schema.
+Archive files, restores weights if present, and runs `python -m app.cli migrate` (the same code as every app start) so an
+older backup reaches the current schema — or stops, unchanged, if it cannot do that safely.
 If weights were not in the backup, reinstall them in DAEMON CORE → Models (or import the files offline — the checksums
 in `models.json` are verified).
 

@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { use, useState } from "react";
 import { GovernedResult } from "@/components/governed";
-import { ChipPicker, ClassLabel, LinesField, Sigil, SkillChip, SkillsEditor, Tests, fieldErrors, lc, readError } from "@/components/personnel";
+import { ChipPicker, ClassLabel, LinesField, Sigil, SkillChip, SkillsEditor, Tests, checksTitle, fieldErrors, lc, readError } from "@/components/personnel";
 import { TrackRecordBars } from "@/components/charts";
 import { ProductPicker } from "@/components/flare";
 import { Button, Card, Empty, ErrorBanner, PageHeader, Stat, StatusBadge } from "@/components/ui";
@@ -59,7 +59,7 @@ export default function Profile({ params }: { params: Promise<{ id: string }> })
             {a.custom && L !== "ARCHIVED" && <Button variant="danger" busy={busy === "archive"} onClick={() => lifecycle("archive")}>Archive</Button>}
             {L === "DRAFT" && <Button busy={busy === "submit"} onClick={() => lifecycle("submit")}>Submit for review</Button>}
             {L === "DRAFT" && <Link href={`/personnel/create?draft=${a.id}&source=${a.source}`} className="inline-flex items-center rounded-md border border-line-strong px-3 py-1.5 text-[13px] text-ink-2">Continue in the Creator</Link>}
-            <Button busy={busy === "test"} onClick={() => act("test", () => api(`/api/personnel/agents/${id}/test`, { method: "POST" }), (r) => `Capability checks: ${r.passed} passed, ${r.failed} failed, ${r.skipped} skipped.`)}>Run test</Button>
+            <Button busy={busy === "test"} onClick={() => act("test", () => api(`/api/personnel/agents/${id}/test`, { method: "POST" }), (r) => `${checksTitle(r)}: ${r.passed} passed, ${r.failed} failed, ${r.skipped} skipped.`)}>Run test</Button>
             {a.custom && ["READY", "FAILED"].includes(L) && <Button busy={busy === "onboard"} onClick={() => act("onboard", () => api(`/api/personnel/agents/${id}/onboarding`, { method: "POST" }), (r) => `Onboarding: ${r.summary} → ${r.lifecycle}.`)}>Run onboarding</Button>}
             {a.original && !confirmRestore && <Button onClick={() => setConfirmRestore(true)}>Restore original identity</Button>}
             {a.original && confirmRestore && <>
@@ -173,21 +173,23 @@ const MODEL_BADGE: Record<string, string> = { works: "works without an AI model"
 function ReadyToWork({ a, canRun, onRan }: { a: any; canRun: boolean; onRan: (task: number) => void }) {
   const install = a.results.onboarding?.install;
   const part = a.participation;
-  const abilities: any[] = a.abilities ?? [];
+  const abilities: any[] = (a.abilities ?? []).filter((x: any) => x.run.kind !== "mission");   // missions have their own form
   if (!install && !abilities.length && !part?.text) return null;
+  const stopped = a.lifecycle !== "ACTIVE" || a.status !== "active";
+  const why = a.lifecycle === "ACTIVE" && a.status === "suspended" ? "suspended in the Agent Registry" : `${lc(a.lifecycle)} by a person`;
   return (
     <Card title="Ready to work" className="mb-4">
       {install && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-[13px]" data-testid="install-status">
           <StatusBadge status={install.ready ? "ok" : "fail"} />
           <span>{install.ready ? "Installed and ready" : "Installation incomplete — see the checks below"}</span>
-          {!install.active && install.ready && <span className="text-warning">· currently {lc(a.lifecycle)} by a person</span>}
+          {stopped && install.ready && <span className="text-warning">· currently {why}</span>}
           <span className="text-ink-3">· {install.tests.passed}/{install.tests.total} installation checks · since {ago(install.installed_at)}</span>
         </div>
       )}
       {abilities.length > 0 && (
         <ul className="grid gap-3 md:grid-cols-2" aria-label="Abilities">
-          {abilities.filter((x) => x.run.kind !== "mission").map((x) => <Ability key={x.task_type} agentId={a.id} x={x} canRun={canRun} onRan={onRan} />)}
+          {abilities.map((x) => <Ability key={x.task_type} agentId={a.id} x={x} canRun={canRun} stopped={stopped ? why : null} onRan={onRan} />)}
         </ul>
       )}
       {part?.text && (
@@ -202,7 +204,18 @@ function ReadyToWork({ a, canRun, onRan }: { a: any; canRun: boolean; onRan: (ta
   );
 }
 
-function Ability({ agentId, x, canRun, onRan }: { agentId: string; x: any; canRun: boolean; onRan: (task: number) => void }) {
+/** Finished runs (succeeded + failed); blocked never ran (no model, kill switch, budget) and is shown apart, as is work
+ *  still queued or running. */
+function abilityCounts(x: any): string {
+  const parts: string[] = [];
+  if (x.runs) parts.push(`run ${x.runs}× · ${x.succeeded} succeeded${x.failed ? ` · ${x.failed} failed` : ""}`);
+  if (x.blocked) parts.push(`${x.blocked} blocked`);
+  if (x.in_progress) parts.push(`${x.in_progress} in progress`);
+  if (!parts.length) return "not run yet";
+  return `${parts.join(" · ")}${x.last_run ? ` · last ${ago(x.last_run)}` : ""}`;
+}
+
+function Ability({ agentId, x, canRun, stopped, onRan }: { agentId: string; x: any; canRun: boolean; stopped: string | null; onRan: (task: number) => void }) {
   const [pid, setPid] = useState<number | null>(null);
   const [sid, setSid] = useState<string>("");
   const [words, setWords] = useState("");
@@ -212,15 +225,19 @@ function Ability({ agentId, x, canRun, onRan }: { agentId: string; x: any; canRu
   const [reused, setReused] = useState<{ id: number; status: string } | null>(null);
   const suppliers = useApi<any[]>(x.run.kind === "supplier" ? "/api/suppliers" : null, [x.run.kind]);
   const kind = x.run.kind;
-  const ready = kind === "none" || kind === "keywords" || kind === "amount" || (kind === "product" && (!x.run.required || pid)) || (kind === "supplier" && sid);
+  const wordList = words.split(",").map((w) => w.trim()).filter(Boolean);
+  const amountNum = amount === "" ? null : Number(amount);
+  const inputProblem = kind === "keywords" && wordList.length > 20 ? "At most 20 keywords."
+    : kind === "amount" && amountNum !== null && !(amountNum >= 0 && amountNum <= 1e10) ? "Enter an amount between 0 and 10 000 000 000 SEK." : null;
+  const ready = !inputProblem && (kind === "none" || kind === "keywords" || kind === "amount" || (kind === "product" && (!x.run.required || pid)) || (kind === "supplier" && sid));
   const go = async (rerun = false) => {
     setBusy(true); setErr(null); setReused(null);
     try {
       const body: any = { task_type: x.task_type, rerun };
       if (pid) body.product_id = pid;
       if (sid) body.supplier_id = Number(sid);
-      if (kind === "keywords") body.keywords = words.split(",").map((w) => w.trim()).filter(Boolean);
-      if (kind === "amount" && amount) body.amount_sek = Number(amount);
+      if (kind === "keywords") body.keywords = wordList;
+      if (kind === "amount" && amountNum !== null) body.amount_sek = amountNum;
       const r = await api(`/api/personnel/agents/${agentId}/abilities/run`, { method: "POST", json: body });
       if (r.reused) setReused({ id: r.task_id, status: r.status }); else onRan(r.task_id);
     } catch (e) { setErr(readError(e)); } finally { setBusy(false); }
@@ -235,10 +252,11 @@ function Ability({ agentId, x, canRun, onRan }: { agentId: string; x: any; canRu
       <div className="flex flex-wrap gap-1.5 text-[11px]">
         <span className={`rounded border px-1.5 py-px ${x.without_model === "works" ? "border-good/40 text-good" : "border-warning/40 text-warning"}`}>{MODEL_BADGE[x.without_model] ?? x.without_model}</span>
         {x.needs_network && <span className="rounded border border-line px-1.5 py-px text-ink-3">uses the internet or credentials</span>}
-        <span className="rounded border border-line px-1.5 py-px text-ink-3">{x.runs ? `run ${x.runs}× · ${x.succeeded} succeeded · last ${ago(x.last_run)}` : "not run yet"}</span>
+        <span className="rounded border border-line px-1.5 py-px text-ink-3">{abilityCounts(x)}</span>
       </div>
       <p className="text-[11.5px] text-ink-3">Effect: {x.side_effects}</p>
       {kind === "link" ? <Link href={x.run.href} className="self-start text-[12.5px] text-violet underline">{x.run.where} →</Link>
+        : stopped ? <p className="text-[11.5px] text-warning">Not started while the agent is {stopped} — resume it first (a task would only be blocked).</p>
         : canRun ? (
           <div className="flex flex-wrap items-end gap-2">
             {(kind === "product" || (kind === "supplier" && x.run.product)) && <label className="text-[11px] text-ink-3">Product{!x.run.required && kind === "product" ? " (optional)" : ""}<div className="mt-0.5"><ProductPicker value={pid} onChange={setPid} /></div></label>}
@@ -247,6 +265,7 @@ function Ability({ agentId, x, canRun, onRan }: { agentId: string; x: any; canRu
             {kind === "keywords" && <label className="text-[11px] text-ink-3">Keywords (comma-separated; empty = the watchlist)<input className="mt-0.5 block w-64 max-w-full" value={words} onChange={(e) => setWords(e.target.value)} placeholder="e-bike bag, pannier" /></label>}
             {kind === "amount" && <label className="text-[11px] text-ink-3">Capital available (SEK)<input type="number" min={0} className="mt-0.5 block w-40" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>}
             <Button variant="primary" busy={busy} disabled={!ready} onClick={() => go()} label={`Run ${x.label}`}>Run</Button>
+            {inputProblem && <span className="text-[11.5px] text-warning" role="alert">{inputProblem}</span>}
           </div>
         ) : <p className="text-[11.5px] text-ink-3">Starting abilities needs the operator or admin role.</p>}
       {reused && (
@@ -276,7 +295,7 @@ function TrackRecord({ tr }: { tr: any }) {
               <Stat label="Tasks" value={t.tasks} sub={`${t.blocked} blocked, shown apart`} />
             </div>
             <div className="text-ink-3">Median duration {t.median_seconds === null ? "—" : `${Math.round(t.median_seconds)} s`} · retried {t.retry_share === null ? "—" : pct(t.retry_share)} · {t.tokens} tokens · ${t.cost_usd}</div>
-            {tr.practised.length > 0 && <div><div className="text-ink-2">Practised skills</div><ul className="mt-1 flex flex-wrap gap-1.5">{tr.practised.map((p: any) => <li key={p.skill + p.task_type} className="rounded border border-cyan/40 px-1.5 py-px text-cyan" title={`${p.task_type}: ${p.succeeded}/${p.runs} succeeded on ${p.days} days`}>{p.skill} · {p.runs} runs</li>)}</ul></div>}
+            {tr.practised.length > 0 && <div><div className="text-ink-2">Practised skills</div><ul className="mt-1 flex flex-wrap gap-1.5">{tr.practised.map((p: any) => <li key={p.skill} className="rounded border border-cyan/40 px-1.5 py-px text-cyan" title={`${p.task_types.join(", ")}: ${p.succeeded}/${p.runs} succeeded on ${p.days} days`}>{p.skill} · {p.runs} runs</li>)}</ul></div>}
             {tr.recent_errors.length > 0 && <details><summary className="cursor-pointer text-ink-2">Recent failures</summary><ul className="mt-1 space-y-1 text-ink-3">{tr.recent_errors.map((e: any, i: number) => <li key={i}><span className="font-mono">{e.type}</span> · {ago(e.at)} · {e.error}</li>)}</ul></details>}
           </div>
         </div>

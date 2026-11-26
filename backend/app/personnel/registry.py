@@ -7,10 +7,11 @@ personality or relationships.
 from __future__ import annotations
 
 import re
+import statistics
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import (Agent, AgentRelationship, AgentVersion, Department, LLMCall, Species, Specialization, Task, ToolGrant)
@@ -37,7 +38,10 @@ def excerpt(text: str, limit: int = 320) -> str:
 
 
 def _aware(dt: datetime | None) -> datetime | None:
-    return dt.replace(tzinfo=UTC) if dt is not None and dt.tzinfo is None else dt
+    """UTC, always: SQLite returns naive UTC, PostgreSQL returns timestamptz in the server's own time zone."""
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 # ------------------------------------------------------------------------------------------------- seeding
@@ -260,13 +264,20 @@ def abilities_view(db: Session, a: Agent) -> list[dict[str, Any]]:
                  "needs_network": False, "side_effects": "read-only unless it is granted tools"}]
     if not rows:
         return []
-    stats = {t: (n, ok, last) for t, n, ok, last in db.execute(
-        select(Task.type, func.count(Task.id), func.sum(case((Task.status == "succeeded", 1), else_=0)), func.max(Task.created_at))
-        .where(Task.agent_id == a.id).group_by(Task.type)).all()}
+    stats: dict[str, dict[str, Any]] = {}
+    for ttype, status, n, last in db.execute(select(Task.type, Task.status, func.count(Task.id), func.max(Task.created_at))
+                                             .where(Task.agent_id == a.id).group_by(Task.type, Task.status)).all():
+        st = stats.setdefault(ttype, {"succeeded": 0, "failed": 0, "blocked": 0, "in_progress": 0, "last_run": None})
+        k = status if status in ("succeeded", "failed", "blocked") else ("in_progress" if status in ("queued", "running") else None)
+        if k:
+            st[k] += n
+        last = _aware(last)
+        st["last_run"] = max(filter(None, (st["last_run"], last)), default=None)
     out = []
     for r in rows:
-        n, ok, last = stats.get(r["task_type"], (0, 0, None))
-        out.append(r | {"runs": n, "succeeded": int(ok or 0), "last_run": _aware(last)})
+        st = stats.get(r["task_type"], {"succeeded": 0, "failed": 0, "blocked": 0, "in_progress": 0, "last_run": None})
+        # "runs" = finished work (succeeded + failed); blocked (no model, kill switch, budget) is shown apart, never as failed
+        out.append(r | st | {"runs": st["succeeded"] + st["failed"]})
     return out
 
 
@@ -290,7 +301,9 @@ PRACTISED_MIN_RUNS, PRACTISED_MIN_DAYS = 10, 2
 
 def track_record(db: Session, a: Agent, weeks: int = 12) -> dict[str, Any]:
     """Measured work over time, from stored tasks only (never seeded, never estimated). Blocked is kept apart."""
-    since = _now() - timedelta(weeks=weeks)
+    today = _now().date()
+    first_monday = today - timedelta(days=today.weekday(), weeks=weeks - 1)   # whole ISO weeks: no partial first bar
+    since = datetime(first_monday.year, first_monday.month, first_monday.day, tzinfo=UTC)
     tasks = list(db.execute(select(Task.type, Task.status, Task.attempts, Task.started_at, Task.finished_at, Task.created_at,
                                    Task.tokens_used, Task.cost_usd, Task.error, Task.dedupe_key)
                             .where(Task.agent_id == a.id, Task.created_at >= since).order_by(Task.created_at)).all())
@@ -312,7 +325,8 @@ def track_record(db: Session, a: Agent, weeks: int = 12) -> dict[str, Any]:
         if key in ("succeeded", "failed"):
             bt["days"].add(created.date())
             bt["keys"].add(t.dedupe_key)
-        if t.started_at and t.finished_at:
+        # duration of work actually done: not blocked (never ran), not a task whose end was set by a restart
+        if key in ("succeeded", "failed") and t.started_at and t.finished_at and not (t.error or "").startswith("interrupted"):
             durations.append((_aware(t.finished_at) - _aware(t.started_at)).total_seconds())
         retries += (t.attempts or 0) > 1
         tokens += t.tokens_used or 0
@@ -321,33 +335,39 @@ def track_record(db: Session, a: Agent, weeks: int = 12) -> dict[str, Any]:
             errors.append({"type": t.type, "at": created, "error": (t.error or "").splitlines()[0][:200]})
     succeeded = sum(b["succeeded"] for b in by_week.values())
     failed = sum(b["failed"] for b in by_week.values())
-    durations.sort()
-    practised = []
+    # a skill is practised by all the task types that exercise it together (e.g. three Flare modes → one "Ideation")
     skills = {k.get("name", "").lower(): k.get("name", "") for k in a.skills or []}
+    per_skill: dict[str, dict[str, Any]] = {}
     for t, bt in by_type.items():
-        enough = bt["succeeded"] + bt["failed"] >= PRACTISED_MIN_RUNS and len(bt["days"]) >= PRACTISED_MIN_DAYS and len(bt["keys"]) >= 2
         for comp in TASK_COMPETENCY.get(t, []):
-            if enough and comp.lower() in skills:
-                practised.append({"skill": skills[comp.lower()], "task_type": t, "runs": bt["succeeded"] + bt["failed"],
-                                  "succeeded": bt["succeeded"], "days": len(bt["days"])})
+            if comp.lower() in skills:
+                ps = per_skill.setdefault(comp.lower(), {"skill": skills[comp.lower()], "task_types": [], "runs": 0, "succeeded": 0,
+                                                         "days": set(), "keys": set()})
+                ps["task_types"].append(t)
+                ps["runs"] += bt["succeeded"] + bt["failed"]
+                ps["succeeded"] += bt["succeeded"]
+                ps["days"] |= bt["days"]
+                ps["keys"] |= bt["keys"]
+    practised = sorted(({**ps, "days": len(ps["days"]), "keys": None} for ps in per_skill.values()
+                        if ps["runs"] >= PRACTISED_MIN_RUNS and len(ps["days"]) >= PRACTISED_MIN_DAYS and len(ps["keys"]) >= 2),
+                       key=lambda p: -p["runs"])
+    for p in practised:
+        del p["keys"]
     week_keys = []
-    cur = since
-    while cur <= _now():
-        y, w, _ = cur.isocalendar()
-        k = f"{y}-W{w:02d}"
-        if k not in week_keys:
-            week_keys.append(k)
-        cur += timedelta(days=7)
+    for i in range(weeks):
+        y, w, _ = (first_monday + timedelta(weeks=i)).isocalendar()
+        week_keys.append(f"{y}-W{w:02d}")
     return {"as_of": _now(), "weeks": [{"week": k, **by_week.get(k, {"succeeded": 0, "failed": 0, "blocked": 0, "other": 0})}
                                         for k in week_keys],
             "totals": {"tasks": len(tasks), "succeeded": succeeded, "failed": failed,
                        "blocked": sum(b["blocked"] for b in by_week.values()),
                        "success_rate": round(succeeded / (succeeded + failed), 3) if succeeded + failed else None,
-                       "median_seconds": durations[len(durations) // 2] if durations else None,
+                       "median_seconds": round(statistics.median(durations), 1) if durations else None,
                        "retry_share": round(retries / len(tasks), 3) if tasks else None, "tokens": tokens, "cost_usd": round(cost, 4)},
             "by_type": [{k: v for k, v in bt.items() if k not in ("days", "keys")} for bt in by_type.values()],
             "recent_errors": errors[-3:][::-1], "practised": practised,
-            "note": f"Last {weeks} weeks, from stored tasks only. Agents do not change their own behaviour from experience: this "
+            "since": since,
+            "note": f"Last {weeks} weeks (whole weeks, UTC), from stored tasks only. Agents do not change their own behaviour from experience: this "
                     "is their measured record. A skill shows as practised after "
                     f"{PRACTISED_MIN_RUNS}+ finished runs on {PRACTISED_MIN_DAYS}+ days; it never becomes verified by volume alone."}
 

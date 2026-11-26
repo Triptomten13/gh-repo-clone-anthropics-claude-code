@@ -17,8 +17,8 @@ fi
 case "${DEMO_MODE:-}" in 1|true) export APP_ENV="${APP_ENV:-production}" ;; esac
 
 cd /app/backend
-echo "▸ database migrations"
-alembic upgrade head
+echo "▸ database schema"
+python -m app.cli migrate   # same code as every app start: upgrade, repair or stamp — or stop without changing anything
 echo "▸ API → 127.0.0.1:8000"
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 5 --proxy-headers \
   --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}" &

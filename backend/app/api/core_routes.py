@@ -23,9 +23,8 @@ from ..gsus import modes as gmodes
 from ..knowledge import canon, memory, process, search
 from ..knowledge.extract import ExtractionError, extract
 from ..models import (EVIDENCE_CLASSES, MEMORY_SCOPES, Agent, Annotation, Approval, AuditLog, BrandConcept, CanonAssertion, CanonChapter,
-                      CanonVersion, CanonWork, CreativeAsset, Document, DocumentChunk, DocumentRelation, Entity, EntityMention, Experiment,
-                      GsusRun, GsusStep, LLMCall, MemoryItem, Task, TimelineEvent, User)
-from ..personnel import personnel_data as P
+                      CanonVersion, CanonWork, CreativeAsset, Department, Document, DocumentChunk, DocumentRelation, Entity,
+                      EntityMention, Experiment, GsusRun, GsusStep, LLMCall, MemoryItem, Task, TimelineEvent, User)
 from ..security.auth import current_user, require_role
 from .routes import row
 
@@ -774,8 +773,29 @@ DEPARTMENTS: dict[str, dict[str, Any]] = {
 }
 
 
-def _dept(db: Session, key: str) -> dict[str, Any]:
-    spec = DEPARTMENTS[key]
+OTHER = {"title": "Other departments", "purpose": "Departments created after install, and agents without a department"}
+
+
+def _unmapped(db: Session) -> list[str]:
+    """Functional departments not in the fixed HQ map (created later by a person), plus '' for agents without one —
+    so every non-archived agent appears in exactly one HQ division, as in Personnel."""
+    mapped = {k for spec in DEPARTMENTS.values() for k in spec["departments"]}
+    present = set(db.scalars(select(Department.key))) | set(
+        db.scalars(select(Agent.department_key).where(Agent.lifecycle != "ARCHIVED").distinct()))
+    return sorted(present - mapped)
+
+
+def _spec(db: Session, key: str) -> dict[str, Any] | None:
+    if key in DEPARTMENTS:
+        return DEPARTMENTS[key]
+    if key == "other":
+        rest = _unmapped(db)
+        return {**OTHER, "divisions": [], "departments": rest} if rest else None
+    return None
+
+
+def _dept(db: Session, key: str, spec: dict[str, Any] | None = None) -> dict[str, Any]:
+    spec = spec or DEPARTMENTS[key]
     since = datetime.now(UTC) - timedelta(days=1)
     # members come from the personnel register's functional departments, so HQ and Personnel always agree
     agents = db.scalars(select(Agent).where(Agent.department_key.in_(spec["departments"]), Agent.lifecycle != "ARCHIVED")).all()
@@ -809,9 +829,10 @@ def _dept(db: Session, key: str) -> dict[str, Any]:
         metrics = {"version": "0.3.0", "database": get_settings().database_url.split(":")[0],
                    "dev_agents": "defined in .claude/agents (Claude Code subagents) — see CLAUDE.md",
                    "verification": "scripts/verify.sh runs lint, tests, type check and build"}
+    names = {d.key: d.name for d in db.scalars(select(Department).where(Department.key.in_(spec["departments"])))}   # renames show
     status = "attention" if alerts or (key == "security" and metrics.get("kill_switch", {}).get("engaged")) else "nominal"
     return {"id": key, **{k: v for k, v in spec.items() if k != "divisions"}, "status": status,
-            "personnel_departments": [{"key": d["key"], "name": d["name"]} for d in P.DEPARTMENTS if d["key"] in spec["departments"]],
+            "personnel_departments": [{"key": k, "name": names.get(k) or ("No department" if not k else k)} for k in spec["departments"]],
             "agents": [{"id": a.id, "name": a.name, "status": a.status, "level": a.permission_level, "ok": a.tasks_succeeded,
                         "failed": a.tasks_failed, "blocked": a.tasks_blocked, "cost_usd": round(a.cost_total_usd, 4)} for a in agents],
             "recent_tasks": [{"id": t.id, "type": t.type, "agent": t.agent_id, "status": t.status, "created_at": t.created_at} for t in tasks],
@@ -822,11 +843,13 @@ def _dept(db: Session, key: str) -> dict[str, Any]:
 @router.get("/hq/departments")
 def hq_departments(db: Session = Depends(get_db), _: User = Depends(current_user)):
     build_orchestrator()
-    return [_dept(db, k) for k in DEPARTMENTS]
+    other = _spec(db, "other")
+    return [_dept(db, k) for k in DEPARTMENTS] + ([_dept(db, "other", other)] if other else [])
 
 
 @router.get("/hq/departments/{key}")
 def hq_department(key: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    if key not in DEPARTMENTS:
+    spec = _spec(db, key)
+    if spec is None:
         raise HTTPException(404, "unknown department")
-    return _dept(db, key)
+    return _dept(db, key, spec)

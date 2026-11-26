@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 from collections.abc import Iterator
@@ -96,6 +97,43 @@ def _tables_at(revision: str) -> set[str]:
         return set(inspect(c).get_table_names()) - {"alembic_version"}
 
 
+@contextlib.contextmanager
+def _migration_transaction():
+    """One transaction around the whole migration, held exclusively.
+
+    PostgreSQL: DDL is transactional; an advisory lock makes a second starting server wait. SQLite: DDL is transactional
+    too, but the driver commits it statement by statement, so an interrupted first start left half a schema and a second
+    process saw it mid-way. Here a dedicated connection turns the driver's own transaction handling off and opens
+    BEGIN IMMEDIATE: the migration is all or nothing, and another process starting at the same moment waits (busy
+    timeout) and then finds the database current."""
+    url = engine.url
+    if engine.dialect.name == "sqlite" and url.database not in (None, "", ":memory:"):
+        from sqlalchemy.pool import NullPool
+
+        eng = create_engine(url, poolclass=NullPool, connect_args={"check_same_thread": False, "timeout": 120})
+
+        @event.listens_for(eng, "connect")
+        def _connect(dbapi_conn, _):  # pragma: no cover - trivial
+            dbapi_conn.isolation_level = None          # SQLAlchemy's pysqlite recipe: we emit BEGIN ourselves
+            dbapi_conn.execute("PRAGMA foreign_keys=ON")
+            dbapi_conn.execute("PRAGMA busy_timeout=120000")
+
+        @event.listens_for(eng, "begin")
+        def _begin(conn):  # pragma: no cover - trivial
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+
+        try:
+            with eng.begin() as conn:
+                yield conn
+        finally:
+            eng.dispose()
+    else:
+        with engine.begin() as conn:
+            if conn.dialect.name == "postgresql":
+                conn.execute(text(f"SELECT pg_advisory_xact_lock({_PG_LOCK})"))
+            yield conn
+
+
 def migrate_to_head() -> str:
     """Bring ANY database to the current schema before the app seeds and serves it — on every start, whatever started
     the app (scripts/dev.sh, make, Docker, Render, a plain uvicorn, the CLI). Returns what it did.
@@ -112,9 +150,7 @@ def migrate_to_head() -> str:
     from . import models  # noqa: F401
 
     head = head_revision()
-    with engine.begin() as conn:
-        if conn.dialect.name == "postgresql":
-            conn.execute(text(f"SELECT pg_advisory_xact_lock({_PG_LOCK})"))
+    with _migration_transaction() as conn:
         current = MigrationContext.configure(conn).get_current_revision()
         if current == head:
             return "current"
@@ -142,7 +178,12 @@ def migrate_to_head() -> str:
                     t.drop(conn)
             if early:
                 log.warning("schema: dropped %d empty table(s) created ahead of revision %s", len(early), current)
-        command.upgrade(cfg, "head")
+        try:
+            command.upgrade(cfg, "head")
+        except Exception as e:  # the transaction rolls back: the database is exactly as it was before this start
+            raise SchemaError(f"migrating from {current or 'an empty database'} to {head} failed: {e}. Nothing was changed "
+                              "(the migration runs as one transaction). Restore a backup (scripts/restore.sh) or "
+                              "migrate by hand.") from e
         log.info("schema: upgraded %s → %s", current or "empty", head)
         return "upgraded"
 

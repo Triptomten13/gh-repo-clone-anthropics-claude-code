@@ -31,7 +31,7 @@ Demonkoncernen to others without handing over the server room.
 |---|---|---|
 | Frontend | Next.js 16 / React 19 / Tailwind 4, `output: standalone`, PWA; same-origin proxy for `/api`, `/ws`, `/health` | `/ready` was not proxied → a load balancer on the public origin would get 404 (found by the demo suite; fixed) |
 | Backend | FastAPI, 6 routers + public router, in-process orchestrator (threads), SSE live events | long-running process with background threads: **not serverless-compatible** |
-| Database | SQLite (dev) / PostgreSQL 16, Alembic 0001–0010 | migrations verified on both; `alembic upgrade head` runs at container start |
+| Database | SQLite (dev) / PostgreSQL 16, Alembic 0001–0013 | migrations verified on both; `python -m app.cli migrate` (the app's own start-up migration, D-028) runs at container start |
 | AI | llama.cpp local models (CPU), Anthropic adapter (no key in this environment) | demo host gets no models: model-backed features are shown as unavailable, never faked |
 | Agents | 30+ agents, G-sus head orchestrator, Tool Gateway, policies, approvals | all run in-process; no external orchestration service |
 | Auth | own HMAC tokens with revocation, 10 roles, first-run setup | first-run setup on a public server would let anyone claim admin → **disabled in demo mode** |

@@ -132,7 +132,7 @@ test("originals come installed and ready: run an ability from the profile and it
   await expect(review.getByRole("status")).toHaveCount(0);
   await expect(started).toBeVisible();
   await expect(started).not.toHaveText(before ?? "");
-  await expect(review).toContainText(/run \d+×/);                                      // counted from stored tasks
+  await expect(review).toContainText(/run \d+×|\d+ in progress/);                     // counted from stored tasks
   await expect(page.getByText("Agents do not change their own behaviour from experience", { exact: false })).toBeVisible();
   await expect(page.getByText("No recorded work yet")).toHaveCount(0);
   // an ability that is started elsewhere links there instead of offering Run

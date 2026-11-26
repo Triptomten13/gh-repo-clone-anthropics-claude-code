@@ -1,5 +1,5 @@
 "use client";
-import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Cell } from "recharts";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, Rectangle, ResponsiveContainer, Tooltip, XAxis, YAxis, Cell } from "recharts";
 
 const AXIS = { stroke: "#3d3c38", tick: { fill: "#8c8b84", fontSize: 11 }, tickLine: false };
 const TOOLTIP = {
@@ -100,7 +100,7 @@ export function TrackRecordBars({ data }: { data: { week: string; succeeded: num
       <div className="mb-2 flex flex-wrap gap-4 text-[11.5px] text-ink-2">
         <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm bg-series-3" />Succeeded</span>
         <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm bg-series-2" />Failed</span>
-        <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm bg-line-strong" />Blocked (not counted as failure)</span>
+        <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-2.5 rounded-sm bg-ink-3" />Blocked (not counted as failure)</span>
       </div>
       <ResponsiveContainer width="100%" height={170}>
         <BarChart data={data} margin={{ top: 14, right: 8, bottom: 0, left: 0 }}>
@@ -110,7 +110,8 @@ export function TrackRecordBars({ data }: { data: { week: string; succeeded: num
           <Tooltip {...TOOLTIP} cursor={{ fill: "#ffffff08" }} />
           <Bar dataKey="succeeded" name="Succeeded" stackId="a" fill="#199e70" />
           <Bar dataKey="failed" name="Failed" stackId="a" fill="#d95926" />
-          <Bar dataKey="blocked" name="Blocked" stackId="a" fill="#3b3950" radius={[3, 3, 0, 0]}
+          {/* the custom shape keeps zero-height bars, so the label index stays the week's index (Recharts drops them otherwise) */}
+          <Bar dataKey="blocked" name="Blocked" stackId="a" fill="#8e8ba3" radius={[3, 3, 0, 0]} shape={(sp: any) => <Rectangle {...sp} />}
             label={(p: any) => { const d = data[p.index]; const tot = (d?.succeeded ?? 0) + (d?.failed ?? 0) + (d?.blocked ?? 0); return tot ? <text x={p.x + p.width / 2} y={p.y - 4} textAnchor="middle" fill="#c3c2b7" fontSize={10}>{tot}</text> : <g />; }} />
         </BarChart>
       </ResponsiveContainer>

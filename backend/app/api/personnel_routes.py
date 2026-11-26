@@ -321,6 +321,9 @@ def ability_run(aid: str, body: AbilityRunIn, bg: BackgroundTasks, db: Session =
     spec = next((x for x in ABILITIES.get(aid, []) if x["task_type"] == body.task_type), None)
     if spec is None:
         raise HTTPException(404, f"{a.persona_name or aid} has no ability '{body.task_type}'")
+    if a.lifecycle != "ACTIVE" or a.status != "active":   # it would only be blocked: say so instead of queueing it
+        state = "suspended in the Agent Registry" if a.lifecycle == "ACTIVE" else a.lifecycle.lower()
+        raise HTTPException(409, f"{a.persona_name or aid} is {state} — resume it before starting work")
     run = spec["run"]
     if run["kind"] == "link":
         raise HTTPException(409, {"message": f"{spec['label']} is started elsewhere: {run['where']}", "redirect": run["href"]})

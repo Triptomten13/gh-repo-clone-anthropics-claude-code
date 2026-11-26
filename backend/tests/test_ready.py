@@ -206,8 +206,10 @@ def test_hq_departments_list_the_same_agents_as_the_personnel_register(client):
         if a["lifecycle"] != "ARCHIVED":
             by_dept.setdefault((a["department"] or {}).get("key", ""), set()).add(a["id"])
     for d in depts:
-        assert {a["id"] for a in d["agents"]} == set().union(*(by_dept.get(k, set()) for k in HQ[d["id"]]["departments"])), d["id"]
-        assert {p["key"] for p in d["personnel_departments"]} == set(HQ[d["id"]]["departments"])
+        keys = HQ[d["id"]]["departments"] if d["id"] in HQ else [p["key"] for p in d["personnel_departments"]]   # "other"
+        assert {a["id"] for a in d["agents"]} == set().union(*(by_dept.get(k, set()) for k in keys)), d["id"]
+        assert {p["key"] for p in d["personnel_departments"]} == set(keys)
+    assert set(by_dept) <= {p["key"] for d in depts for p in d["personnel_departments"]}       # nobody is left out
     archive = next(d for d in depts if d["id"] == "archive")["metrics"]
     assert not any(k.startswith("canon") for k in archive)                          # Archivum is gone from the app (D-027)
 
@@ -230,6 +232,8 @@ def test_running_the_same_ability_again_reuses_the_task_unless_asked_to_rerun(cl
 
 def test_install_status_on_the_profile_is_live_and_install_checks_award_no_capability_badge(client):
     assert client.post("/api/personnel/agents/cfo/lifecycle", json={"action": "pause"}).status_code == 200
+    refused = client.post("/api/personnel/agents/cfo/abilities/run", json={"task_type": "cfo.economics", "product_id": 1})
+    assert refused.status_code == 409 and "resume it" in refused.json()["detail"]   # not queued just to be blocked
     install = client.get("/api/personnel/cfo").json()["results"]["onboarding"]["install"]
     assert install["ready"] is True and install["active"] is False and install["installed_at"]   # a pause is not a fault
     assert next(c for c in install["tests"]["results"] if c["id"] == "i_status")["status"] != "pass"
@@ -238,3 +242,77 @@ def test_install_status_on_the_profile_is_live_and_install_checks_award_no_capab
     assert client.post("/api/personnel/agents/model_hunter/test").json()["failed"] == 0
     badges = client.get("/api/personnel/model_hunter").json()["achievements"]
     assert "Installed and ready" in badges and "Onboarding capability checks passed" not in badges
+
+
+def test_ability_counts_keep_blocked_and_unfinished_apart(fresh_db):
+    db = _db(fresh_db)
+    now = datetime.now(UTC)
+    for i in range(3):
+        _task(db, "content", "content.generate", "blocked", now, f"bl{i}")      # no model: never ran
+    db.add(Task(type="content.generate", agent_id="content", status="queued", payload={}, dedupe_key="q1"))
+    _task(db, "content", "content.generate", "succeeded", now, "ok1")
+    db.commit()
+    row = next(x for x in R.abilities_view(db, db.get(Agent, "content")) if x["task_type"] == "content.generate")
+    assert (row["runs"], row["succeeded"], row["failed"], row["blocked"], row["in_progress"]) == (1, 1, 0, 3, 1)
+    db.close()
+
+
+def test_track_record_duration_weeks_and_practised_are_measured_fairly(fresh_db):
+    db = _db(fresh_db)
+    now = datetime.now(UTC)
+    fe = db.get(Agent, "flare_engine")
+    fe.skills = [{"name": "Ideation", "level": "Unverified", "basis": "assigned", "ai_generated": False}]
+    for i, ttype in enumerate(["flare.directions", "flare.mutate", "flare.sideways"] * 3):   # 9 runs, 3 task types, 1 skill
+        _task(db, "flare_engine", ttype, "succeeded", now - timedelta(days=i % 2), f"fe{i}")
+    _task(db, "flare_engine", "flare.directions", "blocked", now, "blk")                      # 3 s "duration", never ran
+    t = Task(type="flare.mutate", agent_id="flare_engine", status="failed", payload={}, dedupe_key="int", attempts=3,
+             error="interrupted by restart (no attempts left)", created_at=now, started_at=now - timedelta(hours=14),
+             finished_at=now)
+    db.add(t)
+    db.commit()
+    tr = R.track_record(db, fe)
+    assert tr["totals"]["median_seconds"] == 3.0                    # finished work only: not blocked, not restart downtime
+    assert [p["skill"] for p in tr["practised"]] == ["Ideation"]   # one skill, all its task types together (9 + 1 failed)
+    assert tr["practised"][0]["runs"] == 10 and sorted(tr["practised"][0]["task_types"]) == sorted(
+        ["flare.directions", "flare.mutate", "flare.sideways"])
+    since = datetime.fromisoformat(str(tr["since"]))
+    assert len(tr["weeks"]) == 12 and since.weekday() == 0 and (since.hour, since.minute) == (0, 0)   # whole ISO weeks
+    db.close()
+
+
+def test_times_are_utc_whatever_the_database_time_zone():
+    from datetime import timezone
+
+    stockholm = datetime(2026, 11, 23, 0, 30, tzinfo=timezone(timedelta(hours=1)))   # Monday 00:30 CET = Sunday 23:30 UTC
+    assert R._aware(stockholm).isocalendar()[1] == 47 and R._aware(stockholm).tzinfo == UTC
+
+
+def test_hq_shows_agents_in_departments_created_later_and_current_names(client):
+    assert client.post("/api/departments", json={"key": "field_research", "name": "Field Research"}).status_code == 200
+    r = client.patch("/api/personnel/agents/research", json={"changes": {"department_key": "field_research"}})
+    assert r.status_code == 200, r.text
+    assert client.patch("/api/departments/knowledge_archive", json={"name": "The Vault"}).status_code == 200
+    depts = {d["id"]: d for d in client.get("/api/hq/departments").json()}
+    assert "research" in {a["id"] for a in depts["other"]["agents"]}
+    assert {"key": "field_research", "name": "Field Research"} in depts["other"]["personnel_departments"]
+    assert depts["archive"]["personnel_departments"] == [{"key": "knowledge_archive", "name": "The Vault"}]
+    seen = [a["id"] for d in depts.values() for a in d["agents"]]
+    assert len(seen) == len(set(seen))
+    assert client.get("/api/hq/departments/other").status_code == 200
+
+
+def test_self_evaluation_reports_cost_for_the_same_window(fresh_db):
+    from app.agents.base import AgentContext
+
+    db = _db(fresh_db)
+    db.get(Agent, "risk").cost_total_usd = 40.0                                      # spent long ago
+    _task(db, "risk", "risk.assess", "succeeded", datetime.now(UTC), "c1")
+    db.commit()
+    t = Task(type="system.self_evaluate", agent_id="self_improvement", payload={}, dedupe_key="se2")
+    db.add(t)
+    db.flush()
+    orch = build_orchestrator()
+    out = orch.agents["self_improvement"].handle(AgentContext(db, t, db.get(Agent, "self_improvement"), orch), t)
+    row = next(p for p in out.result["agent_performance"] if p["agent"] == "risk")
+    assert row["cost_usd_30d"] == 0.0 and row["cost_usd_lifetime"] == 40.0
+    db.close()

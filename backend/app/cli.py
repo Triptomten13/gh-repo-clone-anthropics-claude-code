@@ -19,7 +19,7 @@ import sys
 
 from sqlalchemy import func, select
 
-from .db import SessionLocal, migrate_to_head
+from .db import SchemaError, SessionLocal, head_revision, migrate_to_head
 from .governance import core as gov
 from .models import User
 from .security.auth import hash_password
@@ -87,6 +87,7 @@ def _audit_cmd(db, actor: str, args) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m app.cli", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("migrate", help="bring the database to the current schema (what every app start does); exit 1 if unsafe")
     sub.add_parser("list-users")
     for name in ("create-admin", "reset-password"):
         p = sub.add_parser(name)
@@ -108,8 +109,15 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("audit-verify-export", help="check an exported audit ZIP (signature, file hashes, chain)").add_argument("zip")
     args = ap.parse_args(argv)
 
-    if os.getenv("CLI_INIT_DB", "1") == "1":
-        migrate_to_head()  # same as the app: a new database is created, an older one migrated, never left half-done
+    if args.cmd == "migrate" or os.getenv("CLI_INIT_DB", "1") == "1":
+        try:
+            done = migrate_to_head()  # same as the app: a new database is created, an older one migrated, never left half-done
+        except SchemaError as e:
+            print(f"schema: {e}", file=sys.stderr)
+            return 1
+        if args.cmd == "migrate":
+            print(f"schema: {done} (revision {head_revision()})")
+            return 0
     db = SessionLocal()
     actor = _actor()
     try:

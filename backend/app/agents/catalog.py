@@ -527,9 +527,12 @@ class SelfImprovementAgent(BaseAgent):
 
         since = datetime.now(UTC) - timedelta(days=30)
         counts: dict[str, dict[str, int]] = {}
-        for agent_id, status, n in ctx.db.execute(select(Task.agent_id, Task.status, func.count(Task.id))
-                                                  .where(Task.created_at >= since).group_by(Task.agent_id, Task.status)).all():
+        spent: dict[str, float] = {}
+        for agent_id, status, n, usd in ctx.db.execute(
+                select(Task.agent_id, Task.status, func.count(Task.id), func.sum(Task.cost_usd))
+                .where(Task.created_at >= since).group_by(Task.agent_id, Task.status)).all():
             counts.setdefault(agent_id, {})[status] = n
+            spent[agent_id] = spent.get(agent_id, 0.0) + float(usd or 0.0)
         perf = []
         for a in ctx.db.scalars(select(Agent)).all():
             c = counts.get(a.id, {})
@@ -537,7 +540,8 @@ class SelfImprovementAgent(BaseAgent):
             finished = ok + bad
             perf.append({"agent": a.id, "tasks": finished + blocked, "finished": finished, "blocked": blocked,
                          "success_rate": round(ok / finished, 3) if finished else None,
-                         "failure_rate": round(bad / finished, 3) if finished else None, "cost_usd": round(a.cost_total_usd, 4)})
+                         "failure_rate": round(bad / finished, 3) if finished else None,
+                         "cost_usd_30d": round(spent.get(a.id, 0.0), 4), "cost_usd_lifetime": round(a.cost_total_usd or 0.0, 4)})
         proposals = [f"Investigate failures of agent '{p['agent']}' (failure rate {p['failure_rate']} over {p['finished']} finished tasks, "
                      "last 30 days)" for p in perf if p["finished"] >= 5 and p["failure_rate"] and p["failure_rate"] > 0.2]
         mape = round(sum(errs) / len(errs), 4) if errs else None

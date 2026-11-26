@@ -9,7 +9,10 @@ Owner's request: the 65 original agents should come "pre-installed", ready to st
   e2e stack, a plain uvicorn). Empty → upgrade; at head → nothing; older revision → upgrade. A database damaged by the
   former create_all start (later tables made early, columns missing) is repaired only when those early tables are empty;
   if any hold rows the start stops, names them and changes nothing. Tables without a revision are stamped when complete,
-  otherwise the start stops. PostgreSQL takes an advisory lock so two workers never migrate at once. `init_db`
+  otherwise the start stops. The whole migration is one transaction (SQLite: `BEGIN IMMEDIATE` on a dedicated
+  connection, PostgreSQL: plus an advisory lock), so an interrupted start leaves nothing behind and processes starting
+  together wait for each other. Docker, the all-in-one image and restore run the same code (`python -m app.cli migrate`)
+  instead of the bare Alembic command. `init_db`
   (create_all) remains only for the test fixtures and the demo reset.
 * **An install record per original**, written by the seed on every start and stored only when a result changes: eight
   checks (identity, department, reporting line to G-SUS, registered in the orchestrator, has work it can do, catalogue
@@ -32,7 +35,12 @@ Owner's request: the 65 original agents should come "pre-installed", ready to st
   as failed; achievements say "tasks" (they count tasks, not missions).
 * **Demonkoncernen HQ** keeps its 8 divisions as an overview, but each division's members are now the agents of its
   functional departments (all 15 mapped, each once), so HQ and Personnel list the same people. Archivum counts were
-  removed from the Archive card (D-027).
+  removed from the Archive card (D-027). Departments created later, and agents without a department, appear under an
+  extra *Other departments* division, so nobody drops out of HQ; department names come from the database (renames show).
+* **Reviewed adversarially** before release (database start, governance, honesty of numbers, interface); every confirmed
+  finding was fixed and has a test: atomic SQLite migrations, one start-up path for Docker and restore, repeat runs
+  reused, live install status, blocked work never shown as runs or failures, practised counted per skill, whole UTC
+  weeks, correct week totals in the chart, readable validation errors, no Run on a paused agent.
 
 ### D-027 · 2026-11-07 · Archivum removed from the app; the 65 originals are guaranteed on every start
 Owner's decisions.

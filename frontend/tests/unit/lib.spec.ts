@@ -1,6 +1,7 @@
 /** Unit tests for client logic that every device depends on (run by Playwright's runner, no browser). */
 import { expect, test } from "@playwright/test";
 import { ago, api, ApiError, fmt, pct } from "../../lib/api";
+import { readError } from "../../lib/errors";
 import { parseFrames } from "../../lib/live";
 
 test.describe("live event stream parser", () => {
@@ -62,4 +63,15 @@ test("formatters show a dash for unknown values instead of inventing one", () =>
   expect(ago(new Date(Date.now() - 90_000).toISOString())).toBe("1m ago");
   expect(ago(new Date(Date.now() + 23.5 * 3600_000).toISOString())).toBe("in 23h"); // an expiry is in the future, not "0s ago"
   expect(ago(new Date(Date.now() + 10 * 60_000).toISOString())).toBe("in 10m");
+});
+
+test.describe("error messages", () => {
+  test("FastAPI validation lists are readable, never empty", () => {
+    const list = JSON.stringify([{ loc: ["body", "amount_sek"], msg: "Input should be greater than or equal to 0" }, { loc: ["body", "keywords"], msg: "List should have at most 20 items" }]);
+    expect(readError(new Error(list))).toBe("amount_sek: Input should be greater than or equal to 0 · keywords: List should have at most 20 items");
+    expect(readError(new Error("[]"))).toBe("[]");
+    expect(readError(new Error(JSON.stringify({ message: "Invalid", errors: [{ field: "name", message: "required" }] })))).toBe("Invalid · name: required");
+    expect(readError(new Error("{}"))).toBe("{}");
+    expect(readError(new Error("plain text"))).toBe("plain text");
+  });
 });
