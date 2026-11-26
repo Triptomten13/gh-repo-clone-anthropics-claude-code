@@ -8,7 +8,7 @@ import { useIdentity } from "@/lib/identity";
 
 const LINKS: Record<string, [string, string][]> = {
   executive: [["G-sus Chamber", "/chamber"], ["Approval Center", "/approvals"]], research: [["Market Radar", "/radar"], ["Field Operations", "/field"]],
-  development: [["Systems & Integrations", "/settings"]], archive: [["The Archive", "/knowledge"], ["Archivum", "/archivum"]],
+  development: [["Systems & Integrations", "/settings"]], archive: [["The Archive", "/knowledge"]],
   creative: [["Brand Laboratory", "/flare/brands"], ["Creative Intelligence", "/flare"]], operations: [["Agent Registry", "/agents"]],
   security: [["Audit & Lessons", "/archive"], ["Approval Center", "/approvals"]], laboratory: [["AI Core", "/ai"], ["Experiment Lab", "/experiments"]],
 };
@@ -17,7 +17,7 @@ function headline(d: any): string {
   const m = d.metrics ?? {};
   switch (d.id) {
     case "executive": return `${m.pending_approvals} approvals pending · ${m.gsus_runs} G-sus runs`;
-    case "archive": return `${m.documents} documents · ${m.canon_chapters} canon chapters · ${m.canon_contradictions} contradictions`;
+    case "archive": return `${m.documents} documents`;
     case "creative": return `${m.concepts} concepts · ${m.assets} assets`;
     case "operations": return `${m.queued_tasks} tasks in queue · scheduler ${m.scheduler_enabled ? "on" : "off"}`;
     case "security": return `${m.failed_logins_24h} failed logins · ${m.lockouts_24h} lockouts · ${m.injection_flagged_documents} flagged docs (24h)`;

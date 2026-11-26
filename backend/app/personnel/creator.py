@@ -1200,6 +1200,19 @@ def apply_elevation(db: Session, approval_id: int, *, actor: str, role: str | No
     return a
 
 
+def restore_original(db: Session, a: Agent, *, actor: str) -> Agent:
+    """Reset one of the 65 original agents to its shipped identity. Versioned (the edited profile stays in the history);
+    permission level, budgets, counters, grants and pause state are not touched."""
+    if not R.is_original(a.id):
+        raise CreatorError("Only the 65 original agents have an original identity to restore.", status=409)
+    R.apply_original(db, a)
+    a.version += 1
+    _version(db, a, "restored original identity", actor)
+    gov.audit(db, actor, "personnel.restore", f"agent:{a.id}", version=a.version)
+    db.flush()
+    return a
+
+
 def evaluate(db: Session, a: Agent, *, actor: str) -> list[int]:
     """Submit the initial evaluation tasks as REAL orchestrated tasks (budgets, tracing, audit). Agent must be ACTIVE."""
     if a.lifecycle != "ACTIVE":

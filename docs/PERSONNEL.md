@@ -82,6 +82,9 @@ Lifecycle: `DRAFT → (PENDING_REVIEW) → READY → INITIALIZING → ACTIVE | A
   subordinates, permissions & limits (level, allowed vs approval-required actions, budgets, *must not*), current
   missions, history (tasks + every profile version), results & evaluations (measured counts, success rate, model calls,
   capability checks), communication style, relationships — plus the task trace and whether G-SUS can observe the agent.
+* **The 65 originals are guaranteed on every start** (D-027): a missing agent is recreated; an empty or broken identity,
+  or an impossible lifecycle (an original drafted or archived), is restored to the original. Valid edits and pauses are
+  kept; **Restore original identity** on a profile resets one on request (versioned; permissions untouched).
 * **Achievements** are computed from recorded outcomes only (missions completed, no failures over 10+, onboarding passed).
 
 ## 5. Custom Agent Creator — one pipeline

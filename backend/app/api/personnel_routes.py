@@ -285,6 +285,17 @@ def creator_evaluate(aid: str, bg: BackgroundTasks, db: Session = Depends(get_db
     return {"tasks": ids, "note": "Real orchestrated tasks: budgets, tracing and audit apply; results appear in the profile."}
 
 
+@router.post("/personnel/agents/{aid}/restore")
+def creator_restore(aid: str, db: Session = Depends(get_db), user: User = Depends(require_permission("agent.develop"))):
+    """Restore one of the 65 original agents to its shipped identity (versioned; permissions untouched)."""
+    try:
+        a = C.restore_original(db, _agent(db, aid), actor=user.email)
+    except C.CreatorError as e:
+        raise _err(e) from e
+    db.commit()
+    return R.profile(db, a)
+
+
 class MissionIn(BaseModel):
     objective: str = Field(min_length=3, max_length=4000)
     use_archive: bool = False

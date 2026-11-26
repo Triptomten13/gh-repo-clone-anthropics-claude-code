@@ -20,6 +20,7 @@ export default function Profile({ params }: { params: Promise<{ id: string }> })
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [confirmRestore, setConfirmRestore] = useState(false);
   const a = p.data;
   if (!a) return p.error ? <ErrorBanner error={p.error} /> : <div className="text-ink-3">Opening the personnel file…</div>;
 
@@ -58,6 +59,10 @@ export default function Profile({ params }: { params: Promise<{ id: string }> })
             {L === "DRAFT" && <Link href={`/personnel/create?draft=${a.id}&source=${a.source}`} className="inline-flex items-center rounded-md border border-line-strong px-3 py-1.5 text-[13px] text-ink-2">Continue in the Creator</Link>}
             <Button busy={busy === "test"} onClick={() => act("test", () => api(`/api/personnel/agents/${id}/test`, { method: "POST" }), (r) => `Capability checks: ${r.passed} passed, ${r.failed} failed, ${r.skipped} skipped.`)}>Run test</Button>
             {a.custom && ["READY", "FAILED"].includes(L) && <Button busy={busy === "onboard"} onClick={() => act("onboard", () => api(`/api/personnel/agents/${id}/onboarding`, { method: "POST" }), (r) => `Onboarding: ${r.summary} → ${r.lifecycle}.`)}>Run onboarding</Button>}
+            {a.original && !confirmRestore && <Button onClick={() => setConfirmRestore(true)}>Restore original identity</Button>}
+            {a.original && confirmRestore && <>
+              <Button variant="danger" busy={busy === "restore"} onClick={() => { setConfirmRestore(false); act("restore", () => api(`/api/personnel/agents/${id}/restore`, { method: "POST" }), () => "Original identity restored — your edits are kept in the history."); }}>Confirm: restore original</Button>
+              <Button onClick={() => setConfirmRestore(false)}>Keep my edits</Button></>}
             {a.custom && L === "ACTIVE" && <Button busy={busy === "evaluate"} onClick={() => act("evaluate", () => api(`/api/personnel/agents/${id}/evaluate`, { method: "POST" }), (r) => `Submitted evaluation tasks ${r.tasks.map((t: number) => `#${t}`).join(", ")}.`)}>Run evaluation tasks</Button>}
           </div>
           {editing && <Editor a={a} onSaved={() => { setEditing(false); setMsg("Saved — a new version was recorded."); p.reload(); }} />}

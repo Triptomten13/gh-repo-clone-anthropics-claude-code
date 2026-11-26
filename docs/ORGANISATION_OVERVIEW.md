@@ -270,7 +270,7 @@ ErrorBanner, SourceLabel LIVE/DEMO/SIMULATED/RULE-BASED, Epistemic badges), desi
 drawer on touch), Ctrl+K finder that searches pages **and records** (permission-aware `/api/search`), CSP headers.
 
 Main pages (35): Executive overview with "Needs attention" command centre (`/`), G-sus Chamber, Creative Center,
-**Model Hunter & Vault** (`/autonomy`), The Archive, Archivum, The Council, Demonkoncernen HQ, Control Center (DAEMON
+**Model Hunter & Vault** (`/autonomy`), The Archive, The Council, Demonkoncernen HQ, Control Center (DAEMON
 HYPERINTELLIGENCE), DAEMON CORE, Research & Monitoring, AI Core, Agent Registry, Approval Center, Governance & Audit,
 Audit & Lessons, Systems & Integrations (settings map), Market Radar, Product Laboratory, Business Portfolio,
 Financial Command, Experiment Lab, Rocky Flare (creative intelligence, brands, campaigns, collaboration, mutations,

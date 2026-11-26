@@ -35,7 +35,7 @@ division for survival, tactical, outdoor and e-mobility products. See [ROCKY_FLA
 | Rocky Flare: 60 editable personas, 45-genre taxonomy, fusion, originality gate, mutation engine, think-sideways, competitions/panels/councils/discussions, brand portfolio, assets, campaigns & Style DNA learning | ✅ tested (engine + end-to-end API tests) |
 | Field Operations: pillars, segments, ecosystems, Nordic-first sourcing, compatibility matrix, mobility/survival compliance | ✅ tested |
 | Next.js command center (10 core sections + 8 Rocky Flare sections + Field Operations with 14 subsections) | ✅ builds, type-checks, verified in a real browser against the live API |
-| G-sus Chamber, The Archive (provenance, evidence classes, hybrid search, citations), memory, Archivum canon tools, HQ, AI Core | ✅ tested; evals 1.0 |
+| G-sus Chamber, The Archive (provenance, evidence classes, hybrid search, citations), memory, HQ, AI Core (Archivum canon tools removed from the app 2026-11-07 — D-027) | ✅ tested; evals 1.0 |
 | DAEMON CORE: local models (llama.cpp), model library, offline mode, internal AI API, prompts, tools, workers, recovery | ✅ tested; Independence Tests A–G passed with real local models |
 | Cost intelligence: provider registry, encrypted credentials, spend limits, caching, benchmarks, cost dashboard, proposals | ✅ tested; real benchmarks of two local models |
 | Admin access: first-run setup, `python -m app.cli`, Users & access UI | ✅ tested |

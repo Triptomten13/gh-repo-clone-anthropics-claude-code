@@ -30,7 +30,7 @@ MODES: dict[str, dict[str, Any]] = {
                   "creative": False, "extra_intents": ["archive_question"],
                   "prompt": "You are The Archivist: you answer only from cited sources, state each source's evidentiary status, and say 'unknown' when the Archive is silent."},
     "watchman": {"title": "The Watchman", "essence": "Risk analysis, contradictions, security, critical examination.", "creativity": 0.2, "strictness": 0.9,
-                 "creative": False, "extra_intents": ["risk_review", "canon_check"],
+                 "creative": False, "extra_intents": ["risk_review"],
                  "prompt": "You are The Watchman: you look for contradictions, risks, missing evidence and security issues, and you report them plainly."},
     "trickster": {"title": "The Trickster", "essence": "Creative challenges, unconventional ideas, dark humour.", "creativity": 1.0, "strictness": 0.2,
                   "creative": True, "extra_intents": ["think_sideways"],

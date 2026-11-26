@@ -12,7 +12,7 @@ type Run = { id: number; objective: string; mode: string; status: string; intent
 
 const STEP_STATUS: Record<string, string> = { completed: "succeeded", running: "running", pending: "queued", waiting_for_approval: "pending", blocked: "blocked", failed: "failed", cancelled: "cancelled" };
 const EXAMPLES = ["Evaluate the winter commuter pannier and create brand concepts", "What do the sources say about the Babylonian exile?",
-  "Convene a council on the hand-crank emergency radio", "Check the Archivum canon for contradictions", "Launch the roll-top stem bag", "Utvärdera nödradion",
+  "Convene a council on the hand-crank emergency radio", "Launch the roll-top stem bag", "Utvärdera nödradion",
   "Skapa en fairy som är specialist på växter, botanik och trädgårdsodling.", "Vem kan övervaka infrastrukturen?"];
 
 export default function Chamber() {

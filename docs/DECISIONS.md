@@ -2,6 +2,16 @@
 
 Short records of decisions that shape the system. Newest first.
 
+### D-027 · 2026-11-07 · Archivum removed from the app; the 65 originals are guaranteed on every start
+Owner's decisions.
+* Archivum (canon works, timeline, contradiction checks) "doesn't fit": its page, menu entry and links are removed, and
+  G-SUS no longer plans canon checks (Watchman mode now adds only the risk review). The tables and `/api/archivum/*` stay
+  so no data is destroyed; a migration can drop them later if wanted. The Archive (documents) is unaffected.
+* The 65 original agents are the default organisation on every start: a missing row is recreated, an empty or broken
+  identity (no name, unknown race or department, missing supervisor) and an impossible lifecycle (an original drafted or
+  archived) are restored to the original. Valid human edits and pauses are kept; "Restore original identity" (profile,
+  `POST /api/personnel/agents/{id}/restore`) resets one on request, versioned, without touching its permissions.
+
 ### D-026 · 2026-11-07 · One personnel register; identity is never authority; one creation pipeline
 Owner's specifications "Astral Personnel & Governed Autonomy" and "Custom Agent Creator".
 * Race, specialization, role, rank, department and personality are separate columns on the EXISTING `agents` table

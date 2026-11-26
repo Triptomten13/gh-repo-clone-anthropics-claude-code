@@ -31,7 +31,7 @@ from ..ai.llm import LLMRefused, LLMUnavailable, get_provider
 from ..ai.providers import tokenize
 from ..governance import core as gov
 from ..governance import observability as obs
-from ..knowledge import canon, search
+from ..knowledge import search
 from ..models import AgentMessage, Approval, CollaborationSession, Document, GsusRun, GsusStep, LLMCall, Product, Task
 from ..security import untrusted
 from . import modes as MODES
@@ -53,7 +53,6 @@ INTENTS: list[tuple[str, str]] = [
     ("think_sideways", r"(what else|sideways|unexpected|other markets|oväntade?|vad mer)"),
     ("campaign", r"\b(campaigns?|ads|advert\w*|kampanj\w*|annons\w*)"),
     ("market_scan", r"\b(trends?|market scan|scan the market|marknadsskanning|trender)\b"),
-    ("canon_check", r"\b(canon|lore|contradictions?|archivum|kanon|motsägelse\w*)"),
     ("creative_writing", r"\b(song|lyrics|poem|poetry|haiku|jingle|slogans?|taglines?|låt(text)?|sångtext|dikt|refräng|visa)\b"),
     ("archive_question", r"(\?\s*$|^\s*(what|who|when|where|why|how|explain|describe|vad|vem|när|var|varför|hur|förklara|beskriv)\b|\barchive\b|\bsources?\b|\barkiv\w*|\bkäll\w*)"),
 ]
@@ -153,7 +152,7 @@ def plan(db: Session, run: GsusRun) -> list[dict[str, Any]]:
     if not intents:
         run.status = "needs_clarification"
         run.clarification = ("I can evaluate products, create brand concepts, convene a council or discussion, think sideways, draft campaigns, "
-                             "scan markets, answer from the Archive, and check canon for contradictions. What should I do?")
+                             "scan markets, and answer from the Archive. What should I do?")
         return []
     steps: list[dict[str, Any]] = []
 
@@ -204,8 +203,6 @@ def plan(db: Session, run: GsusRun) -> list[dict[str, Any]]:
     if "creative_writing" in intents:  # DAEMON CREATIVE INTELLIGENCE: several models, independent critics, synthesis, hard budget
         add("Creative tournament (models compete, critics judge, synthesis)", "task", "creative.tournament",
             {"brief": run.objective, "budget": {"max_calls": 8, "max_models": 3, "critics": 2, "max_rounds": 1}})
-    if "canon_check" in intents:
-        add("Canon contradiction check", "canon_check")
     if "archive_question" in intents:
         add("Archive retrieval + grounded answer", "retrieval", payload={"question": run.objective})
     if "approval_action" in intents:
@@ -349,15 +346,11 @@ def execute(db: Session, run: GsusRun) -> GsusRun:
 
             st.output = _digest(db, st, t) | {"delegated_to": {"id": t.agent_id, "display": registry.identity_line(db, t.agent_id)}}
             _step_event(st)
-    # 3) inline steps: canon, retrieval, approval gates
+    # 3) inline steps: retrieval, agent proposals, register lookups, approval gates
     for st in _steps(db, run):
         if st.status != "pending":
             continue
-        if st.kind == "canon_check":
-            cs = canon.contradictions(db)
-            st.status, st.output = "completed", {"contradictions": cs}
-            st.summary = f"{len(cs)} canon/timeline contradiction(s) found" if cs else "no contradictions in active canon"
-        elif st.kind == "retrieval":
+        if st.kind == "retrieval":
             llm = _llm_fn(db, run) if run.settings.get("use_llm") else None
             try:
                 ans = search.grounded_answer(db, st.payload["question"], llm=llm, mode_prompt=MODES.system_prompt(run.settings),
@@ -489,9 +482,6 @@ def detect_contradictions(db: Session, run: GsusRun, steps: list[GsusStep]) -> l
             comp = next((x for x in steps if x.task_type == "flare.competition" and x.status == "completed"), None)
             if comp:
                 out.append({"between": "discussion ↔ competition", "detail": "the CEO seat says iterate while the competition shortlisted a concept"})
-        if s.kind == "canon_check":
-            for c in (s.output or {}).get("contradictions", []):
-                out.append({"between": c["type"], "detail": f"{c['subject']} / {c['predicate']}: " + " vs ".join(v.get("object") or v.get("date_text", "") for v in c["values"])})
         if s.kind == "retrieval":
             classes = {c["evidence_class"] for c in (s.output or {}).get("citations", [])}
             if "fiction_canon" in classes and len(classes) > 1:

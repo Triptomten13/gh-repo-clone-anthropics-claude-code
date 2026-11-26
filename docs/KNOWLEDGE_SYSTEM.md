@@ -31,6 +31,11 @@ reads the requesting user's items) and is never used for training without explic
 
 ## Archivum canon tools
 
+> **Removed from the app (2026-11-07, owner's decision, D-027).** The Archivum page, its menu entry and links, and
+> G-SUS's canon checks (incl. the one Watchman mode added) are gone. The backend tables and `/api/archivum/*` are left in
+> place so no stored data is destroyed; dropping them would need a new migration. The description below is kept for
+> reference.
+
 Works → chapters → assertions (subject / predicate / object with evidence class and source), timeline events,
 contradiction detection between active assertions, versioned canon snapshots. **No canon content ships with the
 platform** — the 25-book / 260-chapter Archivum structure mentioned in briefs does not exist in this repository, and

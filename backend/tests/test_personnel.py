@@ -80,7 +80,7 @@ def test_seed_is_idempotent_and_respects_human_edits(fresh_db):
     db.commit()
     n = R.seed(db)
     db.commit()
-    assert n == {"species": 0, "specializations": 0, "departments": 0, "identities": 0, "relationships": 0}
+    assert n == {"species": 0, "specializations": 0, "departments": 0, "identities": 0, "restored": 0, "relationships": 0}
     assert db.get(Agent, "ceo").persona_name == "Edited by a human"
     db.close()
 
@@ -644,3 +644,45 @@ def test_level_approval_is_not_counted_as_an_agent_action(fresh_db):
     db = _db(fresh_db)
     assert not db.scalar(select(func.count(Approval.id)))
     db.close()
+
+
+# =============================================================================================== the 65 originals are always there
+def test_every_start_restores_the_65_originals_but_keeps_valid_edits(fresh_db):
+    from app.agents.catalog import build_orchestrator
+
+    db = _db(fresh_db)
+    db.get(Agent, "model_hunter").persona_name = "Malphas the Great"          # a valid human edit — kept
+    db.get(Agent, "model_hunter").version = 2
+    broken = db.get(Agent, "perf_engineer")
+    broken.species_key, broken.department_key = "no_such_race", "nowhere"    # broken identity — restored
+    db.get(Agent, "cfo").lifecycle = "ARCHIVED"                               # impossible for an original — restored
+    db.get(Agent, "risk").lifecycle, db.get(Agent, "risk").status = "PAUSED", "suspended"   # a pause — kept
+    db.delete(db.get(Agent, "content"))                                       # deleted row — recreated
+    db.commit()
+    build_orchestrator().sync_agents(db)                                      # what every app start runs
+    db.expire_all()
+    originals = {a.id: a for a in db.scalars(select(Agent)) if a.id in P.IDENTITIES}
+    assert len(originals) == 65
+    assert originals["model_hunter"].persona_name == "Malphas the Great"
+    assert (originals["perf_engineer"].species_key, originals["perf_engineer"].department_key) == ("sasquatch", "infrastructure_operations")
+    assert (originals["cfo"].lifecycle, originals["cfo"].status) == ("ACTIVE", "active")
+    assert originals["risk"].lifecycle == "PAUSED"
+    assert originals["content"].persona_name == "Corydon" and originals["content"].species_key == "satyr"
+    db.close()
+
+
+def test_restore_original_identity_is_versioned_and_leaves_permissions(client):
+    client.patch("/api/personnel/agents/model_hunter", json={"changes": {"persona_name": "Hunter Prime", "species_key": "fairy",
+                                                                        "traits": ["Calm"]}, "note": "experiment"})
+    before = client.get("/api/personnel/model_hunter").json()
+    assert before["original"] and before["persona_name"] == "Hunter Prime"
+    r = client.post("/api/personnel/agents/model_hunter/restore")
+    assert r.status_code == 200, r.text
+    p = r.json()
+    assert p["display"] == "Malphas · Demon · Model Hunting" and p["identity"]["traits"] == ["Mischievous", "Ambitious", "Resourceful"]
+    assert p["permissions"]["permission_level"] == before["permissions"]["permission_level"]
+    notes = [v["note"] for v in p["history"]["versions"]]
+    assert notes[0] == "restored original identity" and "experiment" in notes     # the edit stays in the history
+    # custom agents have no original identity
+    c = client.post("/api/personnel/agents", json={"spec": _spec(persona_name="Customa"), "duplicate_choice": "new", "use_model": False}).json()
+    assert client.post(f"/api/personnel/agents/{c['agent']['id']}/restore").status_code == 409

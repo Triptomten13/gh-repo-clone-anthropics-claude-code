@@ -41,10 +41,53 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 
 # ------------------------------------------------------------------------------------------------- seeding
+ORIGINAL_STATES = ("ACTIVE", "PAUSED", "DISABLED")  # what an original (code) agent can legitimately be in
+
+
+def is_original(agent_id: str) -> bool:
+    """One of the 65 agents this release ships with (identity in personnel_data.IDENTITIES)."""
+    return agent_id in P.IDENTITIES
+
+
+def apply_original(db: Session, a: Agent) -> None:
+    """Give an original agent its shipped identity (name, race, specializations, role, rank, department, supervisor,
+    personality, purpose, mission, skills). Never touches permission_level, budgets, counters or grants."""
+    ident = P.IDENTITIES[a.id]
+    (a.persona_name, a.species_key, a.specializations, a.title, a.rank, a.department_key, a.supervisor_id,
+     a.traits, a.communication_style, a.purpose) = (ident[0], ident[1], list(ident[2]), ident[3], ident[4], ident[5],
+                                                     ident[6], list(ident[7]), list(ident[8]), ident[9])
+    a.alt_names, a.personality, a.tool_suggestions = [], "", []
+    a.languages = ["English", "Swedish"]
+    a.mission = {"primary": [a.description] if a.description else [], "not_to_do": list(_DEFAULT_LIMITS)}
+    comp = {sp.key: sp.competencies or [] for sp in db.scalars(select(Specialization).where(Specialization.key.in_(list(ident[2]))))}
+    names = list(dict.fromkeys(c for k in ident[2] for c in comp.get(k, [])))[:6]
+    a.skills = [{"name": c, "level": "Unverified", "basis": "assigned", "ai_generated": False} for c in names]
+    a.custom, a.source = False, "CODE"
+    a.created_at = a.created_at or _now()
+    a.updated_at = _now()
+
+
+def _identity_broken(a: Agent, species: set[str], depts: set[str], ids: set[str]) -> str:
+    """Why an original agent's identity cannot stand (empty = it is fine, even if a person edited it)."""
+    if not a.persona_name:
+        return "no name"
+    if a.species_key not in species:
+        return "unknown race"
+    if not a.specializations:
+        return "no specialization"
+    if a.department_key not in depts:
+        return "unknown department"
+    if a.id != "gsus" and a.supervisor_id not in ids:
+        return "no supervisor"
+    return ""
+
+
 def seed(db: Session) -> dict[str, int]:
-    """Insert missing Bestiary entries, specializations and departments; give agents that have no identity yet their
-    seed identity. Idempotent; never overwrites anything a person has edited (only empty identities are filled)."""
-    n = {"species": 0, "specializations": 0, "departments": 0, "identities": 0, "relationships": 0}
+    """Runs on EVERY start (sync_agents). Inserts missing Bestiary entries, specializations and departments, and
+    guarantees the 65 original agents: each exists (sync_agents creates missing rows) with a valid identity — an empty,
+    broken or impossible one is restored to the original. A person's valid edits and pauses are kept; custom agents are
+    untouched (they come on top). Idempotent."""
+    n = {"species": 0, "specializations": 0, "departments": 0, "identities": 0, "restored": 0, "relationships": 0}
     have = set(db.scalars(select(Species.key)))
     for s in B.SPECIES:
         if s["key"] not in have:
@@ -62,28 +105,30 @@ def seed(db: Session) -> dict[str, int]:
             db.add(Department(**d, manager_id=leads.get(d["key"])))
             n["departments"] += 1
     db.flush()
+    species, depts = set(db.scalars(select(Species.key))), set(db.scalars(select(Department.key)))
+    ids = set(db.scalars(select(Agent.id).where(Agent.lifecycle != "ARCHIVED")))
     div_dept = {div: d["key"] for d in P.DEPARTMENTS for div in d["divisions"]}
-    for a in db.scalars(select(Agent).where(Agent.persona_name == "")):
-        ident = P.IDENTITIES.get(a.id)
-        if ident:
-            (a.persona_name, a.species_key, a.specializations, a.title, a.rank, a.department_key, a.supervisor_id,
-             a.traits, a.communication_style, a.purpose) = (ident[0], ident[1], list(ident[2]), ident[3], ident[4], ident[5],
-                                                             ident[6], list(ident[7]), list(ident[8]), ident[9])
-            a.languages = ["English", "Swedish"]
-            a.mission = {"primary": [a.description] if a.description else [], "not_to_do": list(_DEFAULT_LIMITS)}
-        else:  # an agent this release has no identity for: honest defaults, no invented race
+    for a in db.scalars(select(Agent)):
+        if is_original(a.id):
+            fresh = not a.persona_name
+            if fresh or _identity_broken(a, species, depts, ids):
+                apply_original(db, a)
+                n["identities" if fresh else "restored"] += 1
+            if a.lifecycle not in ORIGINAL_STATES:  # an original can be paused or disabled, never drafted or archived
+                a.lifecycle, a.status = "ACTIVE", "active"
+                n["restored"] += 1
+        elif not a.persona_name and not a.custom:  # an agent this release has no identity for: honest defaults, no race
             a.persona_name, a.title = a.name, a.name
             a.department_key = div_dept.get(a.division, "")
             a.supervisor_id = None if a.id == "gsus" else "gsus"
             a.purpose = a.description
-        a.created_at = a.created_at or _now()
-        a.updated_at = _now()
-        n["identities"] += 1
-    # skills for code agents that have none and were never edited: their specializations' competencies, ASSIGNED and
-    # Unverified — measured performance is shown separately, from recorded tasks
+            a.created_at = a.created_at or _now()
+            a.updated_at = _now()
+            n["identities"] += 1
+    # originals seeded before skills existed, never edited since: fill their assigned (Unverified) skills
     comp = {sp.key: sp.competencies or [] for sp in db.scalars(select(Specialization))}
     for a in db.scalars(select(Agent).where(Agent.source == "CODE", Agent.version == 1)):
-        if not a.skills and a.id in P.IDENTITIES:
+        if not a.skills and is_original(a.id):
             names = list(dict.fromkeys(c for k in a.specializations or [] for c in comp.get(k, [])))[:6]
             a.skills = [{"name": c, "level": "Unverified", "basis": "assigned", "ai_generated": False} for c in names]
     if not db.scalar(select(func.count(AgentRelationship.id))):
@@ -302,6 +347,7 @@ def profile(db: Session, a: Agent) -> dict[str, Any]:
         "communication": {"styles": a.communication_style or [], "languages": a.languages or []},
         "relationships": rels,
         "trace": {"tasks_traced": done, "observation": observation(a)},
+        "original": is_original(a.id),
     }
 
 
